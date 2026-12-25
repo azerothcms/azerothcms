@@ -130,6 +130,13 @@ function assertRelease(body, product, previous) {
 }
 
 function assertItemDetail(detail, summary) {
+  assert.ok(Object.hasOwn(detail, "details"), "detail extends old fields")
+  assert.equal(
+    Object.hasOwn(summary, "details"),
+    false,
+    "list API remains unchanged"
+  )
+  assertExtendedShape(detail.details)
   assertLabelFields(detail)
   assertLabelFields(summary)
   for (const key of [
@@ -178,6 +185,7 @@ assert.deepEqual(
 
 const readyDetails = new Map()
 const readySamples = new Map()
+const readyVersions = new Map()
 for (const [product, ready] of publishedProducts) {
   const scope = "product=" + product
   if (!ready) {
@@ -200,6 +208,7 @@ for (const [product, ready] of publishedProducts) {
     assertItemDetail(detail.item, result.items[0])
     readyDetails.set(product, result.runId)
     readySamples.set(product, detail.item)
+    readyVersions.set(product, detail.version)
   } else {
     await apiError(detailPath, 404, "ITEM_NOT_FOUND", "id")
   }
@@ -542,3 +551,124 @@ for (const field of ["quality", "classId"]) {
   }
 }
 console.log("PASS unknown label numeric fallback")
+
+function assertExtendedShape(details) {
+  if (details === null) return
+  assert.ok(details && typeof details === "object" && !Array.isArray(details))
+  for (const field of [
+    "requiredLevel",
+    "stackable",
+    "maxCount",
+    "buyPrice",
+    "sellPrice",
+    "vendorStackCount",
+    "maxDurability",
+    "itemDelay",
+  ]) {
+    assert.ok(
+      details[field] === null || Number.isInteger(details[field]),
+      field
+    )
+  }
+  for (const field of [
+    "buyPrice",
+    "sellPrice",
+    "vendorStackCount",
+    "maxDurability",
+    "itemDelay",
+  ]) {
+    assert.ok(details[field] === null || details[field] >= 0, field)
+  }
+  assert.ok(
+    details.description === null || typeof details.description === "string"
+  )
+}
+
+const expectedId25 = {
+  wow: ["12.1.7.71586", 18, 3, 2600, null],
+  wow_classic: ["5.5.4.71317", 18, 3, 1900, 20],
+  wow_classic_era: ["1.15.9.71313", 35, 7, 1900, 20],
+  wowf: ["1.60.1.71619", 35, 7, 1900, null],
+}
+
+const extendedFields = [
+  ["requiredLevel", "需求等级"],
+  ["stackable", "堆叠数量"],
+  ["maxCount", "携带上限"],
+  ["buyPrice", "基础购买价", "copper"],
+  ["sellPrice", "基础出售价", "copper"],
+  ["vendorStackCount", "商人堆叠量"],
+  ["maxDurability", "最大耐久"],
+  ["itemDelay", "攻击间隔", "delay"],
+]
+
+for (const [product, sample] of readySamples) {
+  const runId = readyDetails.get(product)
+  const details = sample.details
+  const [version, buyPrice, sellPrice, itemDelay, maxDurability] =
+    expectedId25[product] ?? []
+  if (version === readyVersions.get(product)) {
+    assert.ok(details, product + ": verified ID25 details backfilled")
+    assert.deepEqual(
+      [
+        details.buyPrice,
+        details.sellPrice,
+        details.itemDelay,
+        details.maxDurability,
+        details.description,
+      ],
+      [buyPrice, sellPrice, itemDelay, maxDurability, ""],
+      product + ": exact known build detail values"
+    )
+  }
+  const detail = await page("/items/25?product=" + product + "&runId=" + runId)
+  const visible = decodeHtml(detail.visible)
+  if (details === null) {
+    assert.ok(detail.html.includes('data-item-details="not-ready"'))
+    assert.ok(visible.includes("当前批次尚未同步扩展物品详情"))
+    assert.ok(!visible.includes("基础购买价"))
+  } else {
+    assert.ok(detail.html.includes('data-item-details="ready"'))
+    for (const [field, label, unit] of extendedFields) {
+      const value = details[field]
+      const expected =
+        value === null
+          ? "未知"
+          : unit === "copper"
+            ? value + " 铜币"
+            : unit === "delay"
+              ? value / 1000 + " 秒（" + value + " 毫秒）"
+              : value < 0
+                ? value + "（原始值，含义未确认）"
+                : String(value)
+      assert.ok(
+        visible.includes(label + " " + expected),
+        product + ": " + field + " display"
+      )
+    }
+    if (details.description === null) assert.ok(visible.includes("说明未同步"))
+    else if (details.description === "")
+      assert.ok(visible.includes("源数据未提供说明"))
+    else
+      assert.ok(
+        visible.includes(details.description.replace(/\s+/g, " ").trim())
+      )
+  }
+  const oldRun = runId === first.runId ? stale : first.runId
+  const staleDetail = await page(
+    "/items/25?product=" + product + "&runId=" + oldRun
+  )
+  assert.equal(
+    selectedProduct(staleDetail.html),
+    undefined,
+    product + ": stale data hidden"
+  )
+  assert.ok(
+    !staleDetail.html.includes("data-item-details="),
+    product + ": no cross-run details"
+  )
+  console.log(
+    "PASS extended detail source values, missing/zero/negative and stale state",
+    product
+  )
+}

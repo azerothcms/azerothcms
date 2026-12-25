@@ -125,3 +125,11 @@ https://wago.tools/db2/ItemSparse/csv?build=12.1.7.71586&locale=zhCN
 | wowf | 12 | 19470 | 17 | 99 | 9 |
 
 共 584 条字典标签、309367 条原有物品，批次和物品数量保持不变。ClassID 3 实际分别为宝石、珠宝、Jewelry(OBSOLETE)、Jewelry(OBSOLETE)。隔离 MySQL 同步测试 9/9，包含失败写入原子回滚、发布指针竞争、跨批次隔离和严格解析。生产字典需要单独迁移与补充，不能视为代码推送自动发布。
+
+## v0.7 ItemSparse 详细属性（开发计划）
+
+实证数据：精确版本 [WoWDBDefs ItemSparse.dbd](https://github.com/wowdev/WoWDBDefs/blob/master/definitions/ItemSparse.dbd) 的两种布局 6FCC3191（wow/wowf）与 B51F7C79（classic/era）。四版本 ItemSparse 都具备 RequiredLevel、Stackable、MaxCount、BuyPrice、SellPrice、VendorStackCount、ItemDelay、Description_lang；只有经典进度服和经典旧世有 MaxDurability，正式服及时光服缺列，保存 NULL。价格为客户端原始基础值（铜币），不可视为实时商人折扣或拍卖行价格；VendorStackCount 是独立数量，不假设价格为单件。ItemDelay 毫秒，MaxDurability 为模板最大耐久点。暂不解释装备职业/种族位掩码及技能/阵营需求，后续有证据再加。
+
+新增独立 details 同步命令，从当前已发布 ready run 精确 build 重新获取同产品 zhCN ItemSparse CSV，严格校验必需表头、ID 唯一、字段有符号/无符号位宽、UTF-8、长度，不使用猜测值。对 source 行数==已有 sparseRows、匹配物品行数==matchedRows、同一 ID 的名称、品质、物品等级和装备类型与已发布记录进行核对；允许已记录的未匹配源行（例如进度服 61 行），不把其当成已导入物品。流式解析和有界批量 SQL，使用既有产品/语言锁；在同一事务按 run_id、locale 替换详情，更新前后锁定核对发布指针，任何下载、校验、SQL 失败回滚全部。避免把整个 CSV 原文加载进内存，不提交源数据文件。真实四版 ID25 基础购买/出售 18/3、18/3、35/7、35/7；攻击间隔 2600/1900/1900/1900ms；耐久 NULL/20/20/NULL，说明明确为空。待实现后逐一核验真实值及原发布指针。
+
+本机验收：四产品已通过 pnpm --filter @workspace/sync start details --product 产品名 完成真实详情同步。正式服源/匹配 176750/176750、进度服 88766/88705、旧世 24442/24442、时光服 19470/19470。总计 309367 条详情；实际发布批次仍为 4/13/14/12，原始物品无变更，61 条未匹配源记录没有新增物品。ID25 的需求等级/堆叠/携带上限/商人堆叠均为 1/1/0/1，价格、耐久和攻击间隔符合前述证据，说明为空字符串。

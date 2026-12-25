@@ -3,6 +3,7 @@ import type { MySql2Database } from "drizzle-orm/mysql2"
 import {
   builds,
   itemClasses,
+  itemDetails,
   itemLocales,
   itemQualities,
   items,
@@ -26,6 +27,42 @@ const itemListFields = {
 const itemDetailFields = {
   ...itemListFields,
   inventoryType: items.inventoryType,
+}
+
+export type ItemDetails = Omit<
+  typeof itemDetails.$inferSelect,
+  "runId" | "locale" | "itemId"
+>
+
+// Include a non-null key in the nested selection, so an all-null detail row
+// is still distinguishable from an absent sidecar row after the left join.
+const detailProjection = {
+  itemId: itemDetails.itemId,
+  requiredLevel: itemDetails.requiredLevel,
+  stackable: itemDetails.stackable,
+  maxCount: itemDetails.maxCount,
+  buyPrice: itemDetails.buyPrice,
+  sellPrice: itemDetails.sellPrice,
+  vendorStackCount: itemDetails.vendorStackCount,
+  maxDurability: itemDetails.maxDurability,
+  itemDelay: itemDetails.itemDelay,
+  description: itemDetails.description,
+}
+
+function detailValues(
+  row: (ItemDetails & { itemId: number }) | null
+): ItemDetails | null {
+  if (!row) return null
+  const { itemId, ...values } = row
+  return values
+}
+
+function detailCondition(locale: string) {
+  return and(
+    eq(itemDetails.runId, items.runId),
+    eq(itemDetails.locale, locale),
+    eq(itemDetails.itemId, items.itemId)
+  )
 }
 
 // Match optional labels to the exact item run and requested locale. In
@@ -60,7 +97,12 @@ export async function findPublishedItem(
 ) {
   const labels = labelConditions(locale)
   const [row] = await db
-    .select({ version: builds.version, runId: runs.id, ...itemDetailFields })
+    .select({
+      version: builds.version,
+      runId: runs.id,
+      ...itemDetailFields,
+      details: detailProjection,
+    })
     .from(releases)
     .innerJoin(runs, eq(runs.id, releases.runId))
     .innerJoin(builds, eq(builds.id, runs.buildId))
@@ -76,6 +118,7 @@ export async function findPublishedItem(
     .leftJoin(itemClasses, labels.classes)
     .leftJoin(itemSubclasses, labels.subclasses)
     .leftJoin(itemQualities, labels.qualities)
+    .leftJoin(itemDetails, detailCondition(locale))
     .where(
       and(
         eq(releases.product, product),
@@ -85,7 +128,7 @@ export async function findPublishedItem(
       )
     )
     .limit(1)
-  return row
+  return row ? { ...row, details: detailValues(row.details) } : undefined
 }
 
 // Read the current release once; searches then use this immutable ready batch.
@@ -211,7 +254,7 @@ export async function findReleaseItem(
   if (!Number.isInteger(id) || id < 1 || id > 0xffffffff) return undefined
   const labels = labelConditions(locale)
   const [row] = await db
-    .select(itemDetailFields)
+    .select({ ...itemDetailFields, details: detailProjection })
     .from(items)
     .leftJoin(
       itemLocales,
@@ -224,9 +267,10 @@ export async function findReleaseItem(
     .leftJoin(itemClasses, labels.classes)
     .leftJoin(itemSubclasses, labels.subclasses)
     .leftJoin(itemQualities, labels.qualities)
+    .leftJoin(itemDetails, detailCondition(locale))
     .where(and(eq(items.runId, runId), eq(items.itemId, id)))
     .limit(1)
-  return row
+  return row ? { ...row, details: detailValues(row.details) } : undefined
 }
 
 // Read both option sets in one statement, so a dictionary replacement cannot

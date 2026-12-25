@@ -6,6 +6,7 @@ import {
   mysqlTable,
   primaryKey,
   timestamp,
+  text,
   unique,
   varchar,
 } from "drizzle-orm/mysql-core"
@@ -146,6 +147,38 @@ export const itemQualities = mysqlTable(
     primaryKey({ columns: [t.runId, t.locale, t.qualityId] }),
     foreignKey({
       name: "quality_run_locale",
+      columns: [t.runId, t.locale],
+      foreignColumns: [runs.id, runs.locale],
+    }),
+  ]
+)
+
+// Optional ItemSparse detail data follows the same pinned item and locale.
+export const itemDetails = mysqlTable(
+  "game_item_details",
+  {
+    runId: uint("run_id").notNull(),
+    locale: locale(),
+    itemId: uint("item_id").notNull(),
+    requiredLevel: int("required_level"),
+    stackable: int("stackable"),
+    maxCount: int("max_count"),
+    buyPrice: uint("buy_price"),
+    sellPrice: uint("sell_price"),
+    vendorStackCount: uint("vendor_stack_count"),
+    maxDurability: uint("max_durability"),
+    itemDelay: uint("item_delay"),
+    description: text("description"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.locale, t.itemId] }),
+    foreignKey({
+      name: "detail_item",
+      columns: [t.runId, t.itemId],
+      foreignColumns: [items.runId, items.itemId],
+    }),
+    foreignKey({
+      name: "detail_run_locale",
       columns: [t.runId, t.locale],
       foreignColumns: [runs.id, runs.locale],
     }),

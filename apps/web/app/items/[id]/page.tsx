@@ -23,6 +23,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@workspace/ui/components/empty"
+import { ItemExtendedDetails } from "@/components/item-extended-details"
 import { VersionChangedAlert } from "@/components/item-list-navigation"
 import { getItem, getReleases } from "@/lib/game-data"
 import { itemListHref, parseItemId, parseItemList } from "@/lib/item-query"
@@ -162,6 +163,7 @@ export default async function ItemPage({
               </dl>
             </CardContent>
           </Card>
+          <ItemExtendedDetails details={item.details} />
         </>
       )}
     </div>

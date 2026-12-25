@@ -3,9 +3,23 @@ import { openDatabase, type RowDataPacket } from "@workspace/database"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { collect, type Source, type Item } from "./parse.ts"
-import { current, ingest, publish, locked, syncLabels } from "./store.ts"
+import {
+  current,
+  ingest,
+  publish,
+  locked,
+  syncLabels,
+  syncDetails,
+} from "./store.ts"
 import { collectLabels, type LabelSource } from "./labels.ts"
-import { latest, validateBuild, versionOf, type LabelTable } from "./wago.ts"
+import { collectDetails, type DetailRow, type DetailSource } from "./details.ts"
+import {
+  latest,
+  validateBuild,
+  versionOf,
+  streamDownload,
+  type LabelTable,
+} from "./wago.ts"
 
 const item =
   "\ufeffID,ClassID,SubclassID,IconFileDataID\n25,2,7,135274\n35,2,8,0\n36,2,7,\n"
@@ -625,6 +639,447 @@ test("isolated label sync pins product and build, replaces atomically and rolls 
           conn,
           async function* () {
             throw new Error("Source unexpectedly called")
+          },
+          "wow_classic"
+        ),
+        /No ready published release/
+      )
+    } finally {
+      conn.destroy()
+      other.release()
+    }
+  } finally {
+    await pool.end()
+  }
+})
+
+const detailHeaders = [
+  "ID",
+  "Display_lang",
+  "OverallQualityID",
+  "ItemLevel",
+  "InventoryType",
+  "RequiredLevel",
+  "Stackable",
+  "MaxCount",
+  "BuyPrice",
+  "SellPrice",
+  "VendorStackCount",
+  "MaxDurability",
+  "ItemDelay",
+  "Description_lang",
+]
+const detail25 = {
+  ID: "25",
+  Display_lang: "破损的短剑",
+  OverallQualityID: "1",
+  ItemLevel: "1",
+  InventoryType: "21",
+  RequiredLevel: "1",
+  Stackable: "1",
+  MaxCount: "0",
+  BuyPrice: "18",
+  SellPrice: "3",
+  VendorStackCount: "1",
+  MaxDurability: "",
+  ItemDelay: "2600",
+  Description_lang: "",
+}
+const detail35 = {
+  ...detail25,
+  ID: "35",
+  Display_lang: "弯曲的法杖",
+  OverallQualityID: "",
+  ItemLevel: "0",
+  InventoryType: "0",
+  RequiredLevel: "-1",
+  Stackable: "-1",
+  MaxCount: "-1",
+  BuyPrice: "0",
+  SellPrice: "0",
+  VendorStackCount: "",
+  ItemDelay: "0",
+  Description_lang: '测试说明,第二行\n带"引号"',
+}
+const unmatchedDetail = { ID: "37", Display_lang: "" }
+
+async function* detailBytes(
+  rows: Record<string, string>[],
+  headers = detailHeaders
+): DetailSource {
+  const quote = (text: string) => '"' + text.replaceAll('"', '""') + '"'
+  const data = Buffer.from(
+    "\ufeff" +
+      headers.join(",") +
+      "\n" +
+      rows
+        .map((row) => headers.map((key) => quote(row[key] ?? "")).join(","))
+        .join("\n") +
+      "\n"
+  )
+  for (let offset = 0; offset < data.length; offset += 13)
+    yield data.subarray(offset, offset + 13)
+}
+
+test("detail parser preserves signed values, unsigned bounds, missing and empty descriptions", async () => {
+  const rows: DetailRow[] = []
+  const exact = {
+    ...detail35,
+    RequiredLevel: "-128",
+    Stackable: "-2147483648",
+    MaxCount: "2147483647",
+    BuyPrice: "4294967295",
+    VendorStackCount: "0",
+    MaxDurability: "20",
+    ItemDelay: "65535",
+  }
+  assert.equal(
+    await collectDetails(
+      detailBytes([detail25, exact, unmatchedDetail]),
+      3,
+      async (batch) => {
+        rows.push(...batch)
+      }
+    ),
+    3
+  )
+  assert.deepEqual(rows[0], {
+    id: 25,
+    name: "破损的短剑",
+    quality: 1,
+    level: 1,
+    slot: 21,
+    requiredLevel: 1,
+    stackable: 1,
+    maxCount: 0,
+    buyPrice: 18,
+    sellPrice: 3,
+    vendorStackCount: 1,
+    maxDurability: null,
+    itemDelay: 2600,
+    description: "",
+  })
+  assert.deepEqual(rows[1], {
+    id: 35,
+    name: "弯曲的法杖",
+    quality: null,
+    level: 0,
+    slot: 0,
+    requiredLevel: -128,
+    stackable: -2147483648,
+    maxCount: 2147483647,
+    buyPrice: 4294967295,
+    sellPrice: 0,
+    vendorStackCount: 0,
+    maxDurability: 20,
+    itemDelay: 65535,
+    description: detail35.Description_lang,
+  })
+  assert.equal(rows[2]?.name, "")
+  const minimal: DetailRow[] = []
+  await collectDetails(
+    detailBytes([detail25], ["ID", "Display_lang"]),
+    1,
+    async (batch) => {
+      minimal.push(...batch)
+    }
+  )
+  assert.deepEqual(minimal[0], {
+    id: 25,
+    name: "破损的短剑",
+    quality: null,
+    level: null,
+    slot: null,
+    requiredLevel: null,
+    stackable: null,
+    maxCount: null,
+    buyPrice: null,
+    sellPrice: null,
+    vendorStackCount: null,
+    maxDurability: null,
+    itemDelay: null,
+    description: null,
+  })
+})
+
+test("detail parser fails on count, duplicate IDs/headers, malformed UTF-8 and exact numeric bounds", async () => {
+  const invalid: [Record<string, string>, RegExp][] = [
+    [{ ID: "0" }, /Invalid ID/],
+    [{ ID: "4294967296" }, /Invalid ID/],
+    [{ RequiredLevel: "-129" }, /Invalid RequiredLevel/],
+    [{ RequiredLevel: "128" }, /Invalid RequiredLevel/],
+    [{ Stackable: "2147483648" }, /Invalid Stackable/],
+    [{ MaxCount: "-2147483649" }, /Invalid MaxCount/],
+    [{ BuyPrice: "-1" }, /Invalid BuyPrice/],
+    [{ SellPrice: "4294967296" }, /Invalid SellPrice/],
+    [{ VendorStackCount: "1e2" }, /Invalid VendorStackCount/],
+    [{ MaxDurability: "1.5" }, /Invalid MaxDurability/],
+    [{ ItemDelay: "65536" }, /Invalid ItemDelay/],
+    [{ ItemDelay: "+1" }, /Invalid ItemDelay/],
+    [{ OverallQualityID: "-1" }, /Invalid OverallQualityID/],
+    [{ Display_lang: "\uFFFD" }, /Invalid name/],
+    [{ Description_lang: "文".repeat(5462) }, /Invalid Description_lang/],
+    [{ Description_lang: "\u0000" }, /Invalid Description_lang/],
+  ]
+  for (const [override, error] of invalid)
+    await assert.rejects(
+      collectDetails(
+        detailBytes([{ ...detail25, ...override }]),
+        1,
+        async () => {}
+      ),
+      error
+    )
+  await assert.rejects(
+    collectDetails(detailBytes([detail25, detail25]), 2, async () => {}),
+    /Duplicate ItemSparse ID/
+  )
+  await assert.rejects(
+    collectDetails(
+      detailBytes([detail25], [...detailHeaders, "BuyPrice"]),
+      1,
+      async () => {}
+    ),
+    /Invalid ItemSparse header/
+  )
+  await assert.rejects(
+    collectDetails(detailBytes([detail25], ["ID"]), 1, async () => {}),
+    /Invalid ItemSparse header/
+  )
+  await assert.rejects(
+    collectDetails(detailBytes([detail25]), 2, async () => {}),
+    /source row count changed/
+  )
+  await assert.rejects(
+    collectDetails(detailBytes([detail25, detail35]), 1, async () => {}),
+    /source row count changed/
+  )
+  async function* malformed() {
+    yield Buffer.from("ID,Display_lang\n25,")
+    yield Uint8Array.of(255)
+    yield Buffer.from("\n")
+  }
+  await assert.rejects(
+    collectDetails(malformed(), 1, async () => {}),
+    /utf-8/i
+  )
+  let batches = 0
+  await assert.rejects(
+    collectDetails(
+      detailBytes(
+        Array.from({ length: 250 }, (_, i) => ({
+          ...detail25,
+          ID: String(i + 1),
+        }))
+      ),
+      251,
+      async (batch) => {
+        assert.equal(batch.length, 250)
+        batches++
+      }
+    ),
+    /source row count changed/
+  )
+  assert.equal(batches, 1)
+})
+
+test("detail download is pinned, streams directly, and never retries an interrupted body", async (t) => {
+  let calls = 0
+  t.mock.method(globalThis, "fetch", async (input: unknown) => {
+    calls++
+    assert.equal(
+      String(input),
+      "https://wago.tools/db2/ItemSparse/csv?build=1.0.0.1&locale=zhCN"
+    )
+    if (calls === 1)
+      return new Response("ID,Display_lang\n25,Name\n", {
+        headers: { "Content-Type": "text/csv; charset=utf-8" },
+      })
+    if (calls === 2)
+      return new Response("not CSV", {
+        headers: { "Content-Type": "text/html" },
+      })
+    let first = true
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (first) {
+            first = false
+            controller.enqueue(Buffer.from("ID,Display_lang\n"))
+          } else controller.error(new Error("Interrupted body"))
+        },
+      }),
+      { headers: { "Content-Type": "text/csv" } }
+    )
+  })
+  const consume = async () => {
+    const chunks = []
+    for await (const chunk of streamDownload("ItemSparse", "1.0.0.1"))
+      chunks.push(chunk)
+    return Buffer.concat(chunks).toString()
+  }
+  assert.equal(await consume(), "ID,Display_lang\n25,Name\n")
+  await assert.rejects(consume(), /Expected Wago CSV/)
+  await assert.rejects(consume(), /Interrupted body/)
+  assert.equal(calls, 3)
+})
+
+test("isolated detail sync matches immutable published items, skips unmatched sparse rows and rolls back", async (t) => {
+  const { pool } = openDatabase()
+  try {
+    const conn = await pool.getConnection()
+    const other = await pool.getConnection()
+    try {
+      // Every queried/written catalog table is a connection-local temporary copy of the schema.
+      for (const table of [
+        "game_builds",
+        "sync_runs",
+        "game_releases",
+        "game_items",
+        "game_item_locales",
+        "game_item_details",
+      ]) {
+        await conn.query(`CREATE TEMPORARY TABLE tmp_${table} LIKE ${table}`)
+        await conn.query(`ALTER TABLE tmp_${table} RENAME TO ${table}`)
+      }
+      await conn.query(
+        "INSERT INTO game_builds(id,product,version) VALUES (71,'wow','1.0.0.1'),(72,'wowf','1.0.0.2'),(73,'wow','1.0.0.3')"
+      )
+      await conn.query(
+        "INSERT INTO sync_runs(id,build_id,product,locale,status,item_rows,sparse_rows,matched_rows) VALUES (401,71,'wow','zhCN','ready',2,3,2),(402,72,'wowf','zhCN','ready',1,1,1),(403,73,'wow','zhCN','ready',1,1,1)"
+      )
+      await conn.query(
+        "INSERT INTO game_releases(product,locale,run_id) VALUES ('wow','zhCN',401),('wowf','zhCN',402)"
+      )
+      await conn.query(
+        "INSERT INTO game_items(run_id,item_id,quality_id,base_item_level,inventory_type) VALUES (401,25,1,1,21),(401,35,NULL,0,0),(402,25,1,2,21),(403,25,1,3,21)"
+      )
+      await conn.query(
+        "INSERT INTO game_item_locales(run_id,locale,item_id,name) VALUES (401,'zhCN',25,'破损的短剑'),(401,'zhCN',35,'弯曲的法杖'),(402,'zhCN',25,'时光服'),(403,'zhCN',25,'其他批次')"
+      )
+      await conn.query(
+        "INSERT INTO game_item_details(run_id,locale,item_id,buy_price,description) VALUES (401,'zhCN',25,777,'旧值'),(402,'zhCN',25,888,'其他产品'),(403,'zhCN',25,999,'其他批次')"
+      )
+      const fixture = [detail25, detail35, unmatchedDetail]
+      const output = await syncDetails(conn, async function* (version) {
+        assert.equal(version, "1.0.0.1")
+        await assert.rejects(
+          locked(other, async () => {}, "wow"),
+          /Another sync/
+        )
+        assert.equal(await locked(other, async () => 42, "wowf"), 42)
+        yield* detailBytes(fixture)
+      })
+      assert.deepEqual(output, {
+        product: "wow",
+        locale: "zhCN",
+        runId: 401,
+        version: "1.0.0.1",
+        sourceRows: 3,
+        matchedRows: 2,
+      })
+      const snapshot = async () => {
+        const [rows] = await conn.query<RowDataPacket[]>(
+          "SELECT * FROM game_item_details ORDER BY run_id,locale,item_id"
+        )
+        return rows
+      }
+      const good = await snapshot()
+      assert.equal(good.length, 4)
+      const first = good.find((r) => r.run_id === 401 && r.item_id === 25)
+      assert.equal(first?.buy_price, 18)
+      assert.equal(first?.description, "")
+      assert.equal(first?.max_durability, null)
+      const second = good.find((r) => r.run_id === 401 && r.item_id === 35)
+      assert.equal(second?.required_level, -1)
+      assert.equal(second?.stackable, -1)
+      assert.equal(second?.buy_price, 0)
+      assert.equal(second?.description, detail35.Description_lang)
+      assert.equal(good.find((r) => r.run_id === 402)?.description, "其他产品")
+      assert.equal(good.find((r) => r.run_id === 403)?.description, "其他批次")
+      const rejected: [Record<string, string>[], RegExp][] = [
+        [[detail25, detail35], /source row count changed/],
+        [[detail25, detail35, detail35], /Duplicate ItemSparse ID/],
+        [
+          [
+            { ...detail25, Display_lang: "不同名称" },
+            detail35,
+            unmatchedDetail,
+          ],
+          /identity changed/,
+        ],
+        [
+          [{ ...detail25, OverallQualityID: "0" }, detail35, unmatchedDetail],
+          /identity changed/,
+        ],
+        [
+          [{ ...detail25, ItemLevel: "2" }, detail35, unmatchedDetail],
+          /identity changed/,
+        ],
+        [
+          [{ ...detail25, InventoryType: "0" }, detail35, unmatchedDetail],
+          /identity changed/,
+        ],
+        [
+          [{ ...detail25, BuyPrice: "-1" }, detail35, unmatchedDetail],
+          /Invalid BuyPrice/,
+        ],
+        [
+          [detail25, { ID: "36", Display_lang: "未导入" }, unmatchedDetail],
+          /Matched item detail count changed/,
+        ],
+      ]
+      for (const [rows, reason] of rejected) {
+        await assert.rejects(
+          syncDetails(conn, () => detailBytes(rows)),
+          reason
+        )
+        assert.deepEqual(await snapshot(), good)
+      }
+      // Execute the insert and then inject failure, proving real temporary-table rollback.
+      const original = conn.execute.bind(conn)
+      const fault = t.mock.method(
+        conn,
+        "execute",
+        async (sql: string, values?: (number | string | null)[]) => {
+          const result = await original(sql, values)
+          if (sql.startsWith("INSERT INTO game_item_details"))
+            throw new Error("Forced detail write failure")
+          return result
+        }
+      )
+      try {
+        await assert.rejects(
+          syncDetails(conn, () =>
+            detailBytes([
+              { ...detail25, BuyPrice: "88" },
+              detail35,
+              unmatchedDetail,
+            ])
+          ),
+          /Forced detail write failure/
+        )
+      } finally {
+        fault.mock.restore()
+      }
+      assert.deepEqual(await snapshot(), good)
+      await assert.rejects(
+        syncDetails(conn, async function* () {
+          await conn.query(
+            "UPDATE game_releases SET run_id=403 WHERE product='wow' AND locale='zhCN'"
+          )
+          yield* detailBytes(fixture)
+        }),
+        /Active release changed/
+      )
+      assert.deepEqual(await snapshot(), good)
+      assert.equal(await current(conn), 401)
+      assert.equal(await current(conn, "wowf"), 402)
+      await assert.rejects(
+        syncDetails(
+          conn,
+          async function* () {
+            throw Error("Source called")
           },
           "wow_classic"
         ),

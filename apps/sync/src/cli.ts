@@ -18,8 +18,9 @@ import {
   publish,
   message,
   syncLabels,
+  syncDetails,
 } from "./store.ts"
-import { latest, validateBuild, download } from "./wago.ts"
+import { latest, validateBuild, download, streamDownload } from "./wago.ts"
 
 // Conservative first-import floors per catalog; later builds also use the
 // same-product published baseline to detect unexpectedly truncated imports.
@@ -41,6 +42,7 @@ async function main() {
   if (command === "latest" && !value) return console.log(await latest(product))
   const importing = command === "import" && !expected
   const labeling = command === "labels" && !value
+  const detailing = command === "details" && !value
   const switching =
     command === "publish" &&
     /^\d+$/.test(value ?? "") &&
@@ -50,10 +52,11 @@ async function main() {
     !importing &&
     !switching &&
     !labeling &&
+    !detailing &&
     !(command === "status" && !value)
   )
     throw new Error(
-      "Usage: latest | import [version] | status | publish <readyId> <expectedCurrentId> | labels [--product <product>]"
+      "Usage: latest | import [version] | status | publish <readyId> <expectedCurrentId> | labels | details [--product <product>]"
     )
   const { db, pool } = openDatabase()
   try {
@@ -73,6 +76,16 @@ async function main() {
       }
       if (labeling) {
         console.log(await syncLabels(conn, download, product))
+        return
+      }
+      if (detailing) {
+        console.log(
+          await syncDetails(
+            conn,
+            (version) => streamDownload("ItemSparse", version),
+            product
+          )
+        )
         return
       }
       await locked(

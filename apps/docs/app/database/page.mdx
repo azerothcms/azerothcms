@@ -84,3 +84,11 @@ WHERE s.status = 'ready' AND r.product = 'wow' AND r.locale = 'zhCN' AND i.item_
 同一已发布 ready 批次的字典可独立补充。同步使用现有产品/语言并发锁，完整读取和验证所有三个源之后，在一个事务内按 run_id、locale 删除并插入该批字典；失败时回滚全部，不能修改其他批次、产品、物品行或发布指针。迁移为新增表，不自动迁移或改写生产数据。先在隔离 MySQL 数据库验证外键、唯一键、回滚、缺失映射和跨产品隔离；然后本机四版本真实数据验收，生产迁移另行安排。
 
 已在随机隔离 schema 上验证 0000 到 0001_item_labels 升级、旧物品与发布记录保留、两次 migrate 幂等、8 张 InnoDB/utf8mb4 表、数据库测试 6/6；本机开发数据库已完成迁移。生产环境仍须按发布流程预先备份、迁移及确认后再切换版本。
+
+## v0.7 扩展物品详情（开发计划）
+
+添加 game_item_details 侧表，联合主键 (run_id, locale, item_id)，复合外键 (run_id, item_id) 引用 game_items，(run_id, locale) 引用 sync_runs。字段 required_level（signed int，源 int8），stackable、max_count（signed int32），buy_price、sell_price、vendor_stack_count、max_durability（unsigned int32），item_delay（unsigned int16），description（可空 TEXT，UTF-8 不超过 16 KiB，保留源空字符串与缺列 NULL 的区别）。所有属性允许 NULL；保留原始 0 与负数，不推测哨兵语义。原五表、字典及发布指针语义不变；仅详情读取新增侧表，列表无需加入详情。无详情行时返回 details:null。
+
+迁移只新增表及外键。同步与既有产品/语言锁一致；补充当前 ready 批次，不触碰其他批次、原物品、计数或发布指针。隔离测试包含旧迁移至新迁移、空值、整数边界、跨批次产品/语言、外键、幂等、事务回滚、发布竞争及原有搜索 API 回归。生产需独立备份、迁移、同步和人工批准。
+
+已通过随机隔离 schema 的 0000/0001→0002 增量迁移及重复迁移测试，9 张 InnoDB/utf8mb4 表。旧物品、标签与发布指针完整保留，详情空行与无行区分；数据库测试 7/7，同步测试 13/13。

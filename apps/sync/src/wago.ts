@@ -100,6 +100,38 @@ export async function validateBuild(
   })
 }
 
+// For detail refresh, stream straight into the transactional parser. Only HTTP
+// status/network failures before a response body may be retried; an interrupted
+// body must fail the refresh rather than append a retried partial stream.
+export async function* streamDownload(table: Table, version: string) {
+  const route = `/db2/${table}/csv?build=${versionOf(version)}&locale=${DEFAULT_LOCALE}`
+  console.log("Streaming", origin + route)
+  const body = await request(route, async (response) => {
+    if (
+      !response.body ||
+      !response.headers.get("content-type")?.startsWith("text/csv")
+    ) {
+      await response.body?.cancel()
+      throw new Error("Expected Wago CSV")
+    }
+    return response.body
+  })
+  const reader = body.getReader()
+  try {
+    let bytes = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.length
+      if (bytes > 512 * 1024 * 1024)
+        throw new Error("CSV exceeds 512 MiB limit")
+      yield value
+    }
+  } finally {
+    await reader.cancel()
+  }
+}
+
 export async function* download(table: Table, version: string) {
   const dir = await mkdtemp(join(tmpdir(), "azerothcms-"))
   const path = join(dir, table + ".csv")

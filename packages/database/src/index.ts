@@ -46,6 +46,7 @@ export {
   listPublishedReleases,
   listReleaseItemLabelOptions,
   searchReleaseItems,
+  type ItemDetails,
   type ItemListOptions,
 } from "./items.ts"
 export type {

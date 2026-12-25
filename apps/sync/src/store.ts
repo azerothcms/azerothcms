@@ -10,6 +10,7 @@ import {
 } from "@workspace/database/products"
 import { collect, type Item, type Source } from "./parse.ts"
 import { collectLabels, type LabelSource } from "./labels.ts"
+import { collectDetails, type DetailSource } from "./details.ts"
 import { versionOf, type LabelTable } from "./wago.ts"
 
 const scope = "product=? AND locale=?"
@@ -193,13 +194,18 @@ async function publishedRun(
   forUpdate = false
 ) {
   const [rows] = await conn.execute<RowDataPacket[]>(
-    "SELECT p.run_id,b.version FROM game_releases p JOIN sync_runs r ON r.id=p.run_id AND r.product=p.product AND r.locale=p.locale JOIN game_builds b ON b.id=r.build_id AND b.product=p.product WHERE p.product=? AND p.locale=? AND r.status='ready'" +
+    "SELECT p.run_id,b.version,r.sparse_rows,r.matched_rows FROM game_releases p JOIN sync_runs r ON r.id=p.run_id AND r.product=p.product AND r.locale=p.locale JOIN game_builds b ON b.id=r.build_id AND b.product=p.product WHERE p.product=? AND p.locale=? AND r.status='ready'" +
       (forUpdate ? " FOR UPDATE" : ""),
     [product, DEFAULT_LOCALE]
   )
   const row = rows[0]
   return row
-    ? { runId: Number(row.run_id), version: versionOf(row.version) }
+    ? {
+        runId: Number(row.run_id),
+        version: versionOf(row.version),
+        sparseRows: Number(row.sparse_rows),
+        matchedRows: Number(row.matched_rows),
+      }
     : undefined
 }
 
@@ -272,10 +278,137 @@ export async function syncLabels(
         return {
           product,
           locale: DEFAULT_LOCALE,
-          ...release,
+          runId: release.runId,
+          version: release.version,
           classes: labels.classes.length,
           subclasses: labels.subclasses.length,
           qualities: labels.qualities.length,
+        }
+      } catch (error) {
+        await conn.rollback()
+        throw error
+      }
+    },
+    product
+  )
+}
+
+export async function syncDetails(
+  conn: PoolConnection,
+  source: (version: string) => DetailSource,
+  product: Product = DEFAULT_PRODUCT
+) {
+  return locked(
+    conn,
+    async () => {
+      const release = await publishedRun(conn, product)
+      if (
+        !release ||
+        !release.matchedRows ||
+        release.matchedRows > release.sparseRows
+      )
+        throw new Error("No ready published release for details")
+      const { runId, version, sparseRows, matchedRows } = release
+      const sameRelease = (active: Awaited<ReturnType<typeof publishedRun>>) =>
+        active?.runId === runId &&
+        active.version === version &&
+        active.sparseRows === sparseRows &&
+        active.matchedRows === matchedRows
+      await conn.beginTransaction()
+      try {
+        if (!sameRelease(await publishedRun(conn, product, true)))
+          throw new Error("Active release changed during detail sync")
+        const scope = [runId, DEFAULT_LOCALE]
+        const [items] = await conn.execute<RowDataPacket[]>(
+          "SELECT COUNT(*) AS n FROM game_items WHERE run_id=?",
+          [runId]
+        )
+        const [locales] = await conn.execute<RowDataPacket[]>(
+          "SELECT COUNT(*) AS n FROM game_item_locales WHERE run_id=? AND locale=?",
+          scope
+        )
+        if (
+          Number(items[0]?.n) !== matchedRows ||
+          Number(locales[0]?.n) !== matchedRows
+        )
+          throw new Error("Published item count mismatch")
+        await conn.execute(
+          "DELETE FROM game_item_details WHERE run_id=? AND locale=?",
+          scope
+        )
+        let inserted = 0
+        const sourceRows = await collectDetails(
+          source(version),
+          sparseRows,
+          async (batch) => {
+            const [stored] = await conn.execute<RowDataPacket[]>(
+              "SELECT i.item_id,i.quality_id,i.base_item_level,i.inventory_type,l.name FROM game_items i LEFT JOIN game_item_locales l ON l.run_id=i.run_id AND l.item_id=i.item_id AND l.locale=? WHERE i.run_id=? AND i.item_id IN (" +
+                batch.map(() => "?").join(",") +
+                ")",
+              [DEFAULT_LOCALE, runId, ...batch.map((row) => row.id)]
+            )
+            const existing = new Map(
+              stored.map((row) => [Number(row.item_id), row])
+            )
+            const values = []
+            for (const row of batch) {
+              const item = existing.get(row.id)
+              if (!item) continue // A historical sparse-only / missing-name row was not imported.
+              if (
+                !row.name ||
+                item.name !== row.name ||
+                item.quality_id !== row.quality ||
+                item.base_item_level !== row.level ||
+                item.inventory_type !== row.slot
+              )
+                throw new Error(
+                  "Published item identity changed for ID " + row.id
+                )
+              values.push([
+                ...scope,
+                row.id,
+                row.requiredLevel,
+                row.stackable,
+                row.maxCount,
+                row.buyPrice,
+                row.sellPrice,
+                row.vendorStackCount,
+                row.maxDurability,
+                row.itemDelay,
+                row.description,
+              ])
+            }
+            if (values.length) {
+              const placeholders = values
+                .map((row) => "(" + row.map(() => "?").join(",") + ")")
+                .join(",")
+              await conn.execute(
+                "INSERT INTO game_item_details(run_id,locale,item_id,required_level,stackable,max_count,buy_price,sell_price,vendor_stack_count,max_durability,item_delay,description) VALUES " +
+                  placeholders,
+                values.flat()
+              )
+              inserted += values.length
+            }
+          }
+        )
+        if (inserted !== matchedRows)
+          throw new Error("Matched item detail count changed")
+        const [details] = await conn.execute<RowDataPacket[]>(
+          "SELECT COUNT(*) AS n FROM game_item_details WHERE run_id=? AND locale=?",
+          scope
+        )
+        if (Number(details[0]?.n) !== matchedRows)
+          throw new Error("Stored item detail count mismatch")
+        if (!sameRelease(await publishedRun(conn, product, true)))
+          throw new Error("Active release changed during detail sync")
+        await conn.commit()
+        return {
+          product,
+          locale: DEFAULT_LOCALE,
+          runId,
+          version,
+          sourceRows,
+          matchedRows: inserted,
         }
       } catch (error) {
         await conn.rollback()

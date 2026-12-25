@@ -27,7 +27,7 @@ const fields = {
   ],
 }
 
-function numberField(row: Row, key: string) {
+export function numberField(row: Row, key: string) {
   const value = row[key]?.trim()
   if (!value && key !== "ID") return null
   if (

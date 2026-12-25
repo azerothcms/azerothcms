@@ -3,7 +3,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { and, eq } from "drizzle-orm"
-import { openDatabase } from "../src/index.ts"
+import { openDatabase, type ItemDetails } from "../src/index.ts"
 import {
   findPublishedItem,
   findPublishedRelease,
@@ -21,6 +21,7 @@ import {
 import {
   builds,
   itemClasses,
+  itemDetails,
   itemLocales,
   itemQualities,
   items,
@@ -429,6 +430,7 @@ test("item pagination, combined filters and detail reads stay pinned to their im
           className: null,
           subclassName: null,
           qualityName: null,
+          details: null,
         })
         const baseOnly = await findReleaseItem(tx, runId, locale, 60)
         assert.deepEqual(baseOnly, {
@@ -443,6 +445,7 @@ test("item pagination, combined filters and detail reads stay pinned to their im
           className: null,
           subclassName: null,
           qualityName: null,
+          details: null,
         })
         assert.equal(await findReleaseItem(tx, runId, locale, 999), undefined)
         assert.equal(
@@ -500,14 +503,12 @@ test("item dictionaries preserve zero, composite subclass keys, nullable fallbac
             .insert(builds)
             .values({ product, version: buildVersion })
           return (
-            await tx
-              .insert(runs)
-              .values({
-                product,
-                locale,
-                buildId: build.insertId,
-                status: "ready",
-              })
+            await tx.insert(runs).values({
+              product,
+              locale,
+              buildId: build.insertId,
+              status: "ready",
+            })
           )[0].insertId
         }
         const runId = await addRun("wow", version)
@@ -716,20 +717,16 @@ test("item dictionaries preserve zero, composite subclass keys, nullable fallbac
           await tx
             .insert(itemClasses)
             .values({ ...classZero, runId: target, name: prefix + " class" })
-          await tx
-            .insert(itemSubclasses)
-            .values({
-              ...subclassZero,
-              runId: target,
-              name: prefix + " subclass",
-            })
-          await tx
-            .insert(itemQualities)
-            .values({
-              ...qualityZero,
-              runId: target,
-              name: prefix + " quality",
-            })
+          await tx.insert(itemSubclasses).values({
+            ...subclassZero,
+            runId: target,
+            name: prefix + " subclass",
+          })
+          await tx.insert(itemQualities).values({
+            ...qualityZero,
+            runId: target,
+            name: prefix + " quality",
+          })
           assert.deepEqual(
             labels(await findReleaseItem(tx, target, locale, 10)),
             [prefix + " class", prefix + " subclass", prefix + " quality"]
@@ -812,6 +809,264 @@ test("item dictionaries preserve zero, composite subclass keys, nullable fallbac
       (err) => err === rollback
     )
     assert.deepEqual(await listPublishedReleases(db, locale), [])
+    assert.deepEqual(
+      await db.select().from(builds).where(eq(builds.version, version)),
+      []
+    )
+  } finally {
+    await pool.end()
+  }
+})
+
+test("optional item details preserve signed and unsigned values, source blanks and pinned release scope", async () => {
+  const { db, pool } = openDatabase()
+  const locale = "t" + randomUUID().slice(0, 7)
+  const otherLocale = "u" + randomUUID().slice(0, 7)
+  const version = "0.0.0." + Date.now().toString()
+  const rollback = new Error("rollback optional item details")
+  const hasCode = (code: string) => (error: unknown) =>
+    error instanceof Error &&
+    (error.cause as NodeJS.ErrnoException)?.code === code
+  const none: ItemDetails = {
+    requiredLevel: null,
+    stackable: null,
+    maxCount: null,
+    buyPrice: null,
+    sellPrice: null,
+    vendorStackCount: null,
+    maxDurability: null,
+    itemDelay: null,
+    description: null,
+  }
+  const source: ItemDetails = {
+    requiredLevel: -128,
+    stackable: -2147483648,
+    maxCount: -1,
+    buyPrice: 4294967295,
+    sellPrice: 0,
+    vendorStackCount: 1,
+    maxDurability: null,
+    itemDelay: 65535,
+    description: 'Line 1\n"Quoted" <script>alert(1)</script>',
+  }
+  const zero: ItemDetails = {
+    requiredLevel: 0,
+    stackable: 0,
+    maxCount: 0,
+    buyPrice: 0,
+    sellPrice: 0,
+    vendorStackCount: 0,
+    maxDurability: 0,
+    itemDelay: 0,
+    description: "",
+  }
+  try {
+    await assert.rejects(
+      db.transaction(async (tx) => {
+        async function addRun(
+          product: string,
+          selectedLocale: string,
+          version: string
+        ) {
+          const [build] = await tx.insert(builds).values({ product, version })
+          // A distinct build is used for each run below except Wago products
+          // deliberately sharing a version string; the product remains scoped.
+          return (
+            await tx.insert(runs).values({
+              product,
+              locale: selectedLocale,
+              buildId: build.insertId,
+              status: "ready",
+            })
+          )[0].insertId
+        }
+        const runId = await addRun("wow", locale, version)
+        const nextRun = await addRun("wow", locale, version + "1")
+        const forever = await addRun("wowf", locale, version)
+        const localized = await addRun("wow", otherLocale, version + "2")
+        await tx.insert(items).values([
+          { runId, itemId: 10, classId: 2, qualityId: 0 },
+          { runId, itemId: 20 },
+          { runId, itemId: 30 },
+          { runId, itemId: 40 },
+          { runId, itemId: 50 },
+          { runId: nextRun, itemId: 10, classId: 2, qualityId: 0 },
+          { runId: forever, itemId: 10, classId: 2, qualityId: 0 },
+          { runId: localized, itemId: 10, classId: 2, qualityId: 0 },
+        ])
+        await tx.insert(itemLocales).values([
+          { runId, itemId: 10, locale, name: "Prior item" },
+          { runId, itemId: 20, locale, name: "Unknown fields item" },
+          { runId, itemId: 30, locale, name: "Unbackfilled item" },
+          { runId, itemId: 40, locale, name: "Zero detail item" },
+          { runId: nextRun, itemId: 10, locale, name: "Next item" },
+          { runId: forever, itemId: 10, locale, name: "Forever item" },
+          {
+            runId: localized,
+            itemId: 10,
+            locale: otherLocale,
+            name: "Other locale item",
+          },
+        ])
+        await tx.insert(releases).values([
+          { product: "wow", locale, runId },
+          { product: "wowf", locale, runId: forever },
+          { product: "wow", locale: otherLocale, runId: localized },
+        ])
+        const next = {
+          ...source,
+          buyPrice: 18,
+          maxDurability: 20,
+          description: "Next build",
+        }
+        const foreverValues = {
+          ...source,
+          buyPrice: 35,
+          sellPrice: 7,
+          itemDelay: 1900,
+          description: "Forever build",
+        }
+        const localizedValues = {
+          ...source,
+          description: "Other locale description",
+        }
+        await tx.insert(itemDetails).values([
+          { runId, locale, itemId: 10, ...source },
+          { runId, locale, itemId: 20 },
+          { runId, locale, itemId: 40, ...zero },
+          { runId, locale, itemId: 50, ...source },
+          { runId: nextRun, locale, itemId: 10, ...next },
+          { runId: forever, locale, itemId: 10, ...foreverValues },
+          {
+            runId: localized,
+            locale: otherLocale,
+            itemId: 10,
+            ...localizedValues,
+          },
+        ])
+        await assert.rejects(
+          tx
+            .insert(itemDetails)
+            .values({ runId, locale, itemId: 10 })
+            .execute(),
+          hasCode("ER_DUP_ENTRY")
+        )
+        await assert.rejects(
+          tx
+            .insert(itemDetails)
+            .values({ runId, locale: otherLocale, itemId: 10 })
+            .execute(),
+          hasCode("ER_NO_REFERENCED_ROW_2")
+        )
+        await assert.rejects(
+          tx
+            .insert(itemDetails)
+            .values({ runId, locale, itemId: 999 })
+            .execute(),
+          hasCode("ER_NO_REFERENCED_ROW_2")
+        )
+        const detail = await findReleaseItem(tx, runId, locale, 10)
+        assert.equal(detail?.id, 10)
+        assert.equal(detail?.name, "Prior item")
+        assert.equal(detail?.qualityId, 0)
+        assert.deepEqual(detail?.details, source)
+        assert.deepEqual(
+          (await findPublishedItem(tx, "wow", locale, 10))?.details,
+          source
+        )
+        assert.deepEqual(
+          (await findReleaseItem(tx, runId, locale, 20))?.details,
+          none
+        )
+        assert.equal(
+          (await findReleaseItem(tx, runId, locale, 30))?.details,
+          null
+        )
+        assert.deepEqual(
+          (await findReleaseItem(tx, runId, locale, 40))?.details,
+          zero
+        )
+        const baseOnly = await findReleaseItem(tx, runId, locale, 50)
+        assert.equal(baseOnly?.name, null)
+        assert.deepEqual(baseOnly?.details, source)
+        assert.equal(
+          (await findReleaseItem(tx, runId, otherLocale, 10))?.details,
+          null
+        )
+        assert.equal(await findReleaseItem(tx, runId, locale, 999), undefined)
+        assert.deepEqual(
+          (await findReleaseItem(tx, nextRun, locale, 10))?.details,
+          next
+        )
+        assert.deepEqual(
+          (await findPublishedItem(tx, "wowf", locale, 10))?.details,
+          foreverValues
+        )
+        assert.deepEqual(
+          (await findPublishedItem(tx, "wow", otherLocale, 10))?.details,
+          localizedValues
+        )
+        const list = await searchReleaseItems(tx, runId, locale, "10")
+        assert.equal(list.length, 1)
+        assert.equal(list[0]?.id, 10)
+        assert.equal(Object.hasOwn(list[0]!, "details"), false)
+        assert.equal(Object.hasOwn(list[0]!, "buyPrice"), false)
+        // SQL error during replacement must leave the old optional details and
+        // their parent item/release visible with the same original values.
+        await assert.rejects(
+          tx.transaction(async (replacement) => {
+            await replacement
+              .delete(itemDetails)
+              .where(
+                and(
+                  eq(itemDetails.runId, runId),
+                  eq(itemDetails.locale, locale)
+                )
+              )
+            await replacement
+              .insert(itemDetails)
+              .values({ runId, locale, itemId: 999, ...zero })
+          }),
+          hasCode("ER_NO_REFERENCED_ROW_2")
+        )
+        assert.deepEqual(
+          (await findReleaseItem(tx, runId, locale, 10))?.details,
+          source
+        )
+        assert.deepEqual(
+          (await findReleaseItem(tx, runId, locale, 40))?.details,
+          zero
+        )
+        assert.equal(
+          (await findPublishedRelease(tx, "wow", locale))?.runId,
+          runId
+        )
+        await tx
+          .update(releases)
+          .set({ runId: nextRun })
+          .where(and(eq(releases.product, "wow"), eq(releases.locale, locale)))
+        assert.deepEqual(
+          (await findPublishedItem(tx, "wow", locale, 10))?.details,
+          next
+        )
+        assert.deepEqual(
+          (await findReleaseItem(tx, runId, locale, 10))?.details,
+          source
+        )
+        assert.deepEqual(
+          (await findPublishedItem(tx, "wowf", locale, 10))?.details,
+          foreverValues
+        )
+        assert.deepEqual(
+          (await findPublishedItem(tx, "wow", otherLocale, 10))?.details,
+          localizedValues
+        )
+        throw rollback
+      }),
+      (err) => err === rollback
+    )
+    assert.deepEqual(await listPublishedReleases(db, locale), [])
+    assert.deepEqual(await listPublishedReleases(db, otherLocale), [])
     assert.deepEqual(
       await db.select().from(builds).where(eq(builds.version, version)),
       []
