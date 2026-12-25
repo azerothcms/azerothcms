@@ -1,0 +1,31 @@
+export const metadata = { title: "架构与边界" }
+
+# 架构与边界
+
+## 仓库现状
+
+pnpm 通过 `pnpm-workspace.yaml` 发现 `apps/*` 与 `packages/*`。根脚本调用 Turborepo，具体任务由各包的 `package.json` 提供。新增包时同时核对工作区名称、依赖声明与对应脚本。
+
+- **主站**　`apps/web/app/layout.tsx` 挂载主题、字体和全局样式，`app/page.tsx` 是当前唯一的业务页面入口。使用 Next.js 16.5.1、React 19.3.1 和 App Router。
+- **文档站**　`apps/docs/app` 使用 MDX 文件路由。`next.config.ts` 注册 MDX，`mdx-components.tsx` 决定排版。构建文档无需主站、数据库或 Wago 在线。
+- **共享 UI**　`packages/ui/src/components` 提供通用组件，`src/styles/globals.css` 定义 Tailwind CSS 4 样式。当前 shadcn/ui 采用 Base Nova。应用通过 `@workspace/ui` 导入，由 Next.js 转译。
+- **工程配置**　`packages/eslint-config` 和 `packages/typescript-config` 维护共享规则。修改共享配置后对所有使用者运行检查。
+
+## 第一阶段设计
+
+主站负责展示，后台同步负责获取和校验。浏览物品时只访问已发布的数据，Wago 暂时不可用时仍可阅读上一版。
+
+1. 计划中的 `apps/sync` 读取 Wago 版本、下载选定表、解析 CSV，记录批次及失败原因。先实现一次性命令并验证可重跑，再接入定时任务。
+2. 计划中的 `packages/database` 封装 MySQL 表结构、迁移和查询，供主站服务端与同步程序共用。候选工具为 Drizzle ORM、Drizzle Kit 和 mysql2，目前均未接入。
+3. `apps/web` 的服务端页面和接口共享查询函数。页面直接调用查询函数，浏览器的动态搜索走站内接口。浏览器只接收展示所需字段。
+
+## 实施顺序与完成条件
+
+- **基础数据**　空库能通过受版本控制的迁移建立表结构。固定样本可以重复导入，重复运行不产生重复物品。
+- **查询与展示**　打通列表、名称搜索、ID 详情和基础悬浮提示。用[验收清单](/testing)确认版本一致。
+- **更新与恢复**　校验失败不切换版本。完成一次发布、回退和重新发布演练后，再启用自动更新。
+- **后续扩展**　按需求新增法术、坐骑与成就。法术描述变量、装备动态缩放和掉落概率需要分别验证。社区评论、攻略编辑和多版本对比暂不属于首版。
+
+## 变更示例
+
+新增一个物品字段时，先在[同步映射](/sync)确认来源和缺失值，再更新[数据库](/database)与迁移、查询返回类型、[接口示例](/api)和页面。测试至少包括一条有值记录和一条缺失记录。

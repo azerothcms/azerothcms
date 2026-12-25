@@ -1,0 +1,51 @@
+# AzerothCMS 开发手册
+
+AzerothCMS 面向中文魔兽世界玩家。第一阶段要让玩家输入物品名称或 ID，找到对应物品、查看基础属性，并知道数据来自哪个游戏版本。
+
+> **当前进度**　主站仍显示 `Project ready!`。文档站已可独立运行。MySQL 已选定，旧库已删除，仓库尚无建库迁移、同步程序或游戏查询接口。标有「设计」的章节描述待实现行为。
+
+<section id="start">
+
+## 快速开始
+
+在仓库根目录安装依赖并启动文档站。只编辑文档无需 MySQL。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter docs dev
+```
+
+打开 [本地开发手册](http://localhost:3001)。同时开发主站时可以改用 `pnpm dev`。端口冲突、Windows 环境和检查命令见[本地开发](/setup)。
+
+</section>
+
+<section id="workspace">
+
+## 项目结构
+
+- `apps/web` 承载主站，`apps/docs` 承载这本手册。两个应用共用 `packages/ui`。先读[架构与边界](/architecture)了解代码放置位置。
+- 开发搜索、详情和悬浮提示时，对照[物品查询接口](/api)与[页面及组件](/frontend)，保持字段和空值处理一致。
+
+</section>
+
+<section id="data">
+
+## 游戏数据
+
+第一批数据只覆盖正式服 `wow` 和简体中文 `zhCN`。以历史版本 `12.1.7.71586` 的物品 `25` 为例，先读[数据模型](/database)，再看[导入步骤](/sync)。
+
+1. 固定版本，关联 `Item` 和 `ItemSparse`，得到“破损的短剑”及图标文件 ID `135274`。
+2. 用 ID 和中文名分别查到同一条记录，再打开物品详情。
+3. 模拟下一次下载失败。线上仍能查到上一批数据，版本信息保持一致。
+
+</section>
+
+<section id="commits">
+
+## 提交规范
+
+使用 Angular 风格的英文前缀，冒号后加 Gitmoji，英文标题下写中英文正文。参阅[完整提交示例](/contributing)。
+
+交付前按[测试与验收](/testing)记录验证结果。涉及部署、数据替换或回退时使用[发布与恢复](/operations)。
+
+</section>

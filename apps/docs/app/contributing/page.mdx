@@ -1,0 +1,47 @@
+export const metadata = { title: "协作与提交" }
+
+# 协作与提交
+
+## 修改前
+
+1. 运行 `git status --short`，区分已有暂存内容、未暂存修改和本次要编辑的文件。新分支使用能说明任务的短名称，例如 `docs/item-import`。
+2. 阅读根目录及目标应用的 `AGENTS.md`。涉及 Next.js 时先查对应应用下 `node_modules/next/dist/docs/` 的本地指南，例如 `app/guides/mdx.md`。
+3. 按[测试与验收](/testing)选择检查范围。提交前分别查看 `git diff` 和 `git diff --cached`。只暂存本次变更，检查新文件与锁文件。
+
+## 编写 MDX
+
+首页为 `apps/docs/app/page.mdx`。为新章节创建 `apps/docs/app/topic/page.mdx`，在 `apps/docs/app/navigation.tsx` 注册 `/topic`、中文标题和图标。页面已有公共导航，正文只需一个一级标题。
+
+```mdx
+export const metadata = { title: "物品导入" }
+
+# 物品导入
+
+> **设计**　说明当前是否已实现。
+
+## 输入与验证
+
+列出输入、预期结果和失败时的处理。参考[测试与验收](/testing)。
+```
+
+正文使用简体中文，路径、命令、字段名保留原文。普通列表和代码块可以直接使用，新增表格语法前先确认渲染支持。公共样式改在 `mdx-components.tsx`。保留旧链接或同步更新引用。避免在 MDX 中嵌入未经审查的外部代码或真实凭据。
+
+## Angular 与 Gitmoji
+
+标题格式为 `type(scope): emoji description`。类型和可选范围用小写英文。英文冒号后空一格，写一个表情，再空一格写英文祈使句。首词小写，末尾不加句号。范围可选，建议用 `docs`、`web` 或 `ui` 等实际模块名。
+
+- `feat ✨` 新功能，`fix 🐛` 修复，`docs 📝` 文档。
+- `refactor ♻️` 重构，`perf ⚡️` 性能，`test ✅` 测试。
+- `build 📦` 构建和依赖，`ci 👷` 持续集成。
+
+标题后空一行，先写中文正文，再空一行写含义相同的英文正文。两段都交代改动和原因。
+
+```text
+docs(docs): 📝 document the item import workflow
+
+补充物品字段映射和失败处理，方便开发者复现导入结果。
+
+Document item field mappings and failure handling so developers can reproduce imports.
+```
+
+当前仓库未设置强制提交校验。评审说明中列出实际完成的检查、未验证部分，以及是否涉及数据迁移和回退。

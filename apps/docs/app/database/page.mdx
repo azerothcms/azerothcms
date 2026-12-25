@@ -1,0 +1,57 @@
+export const metadata = { title: "MySQL 数据模型" }
+
+# MySQL 数据模型
+
+> **选型已确认，表结构为设计。** 本机已验证的服务版本为 MySQL 8.4.13。旧的 `azerothcms` 库已手动删除。当前仓库没有迁移文件，下面的表名用于约定开发目标。
+
+## 只读检查
+
+Windows 终端使用本机客户端。`-p` 会交互提示输入密码。若已有专用账号，将 `root` 替换为该账号。
+
+```powershell
+& C:\mysql\bin\mysql.exe --protocol=TCP -h 127.0.0.1 -P 3306 -u root -p
+```
+
+连接成功后执行以下查询。第二条返回零行表示当前账号看不到该库，首次建库前这是预期情况。
+
+```sql
+SELECT VERSION(), @@port;
+SELECT SCHEMA_NAME, DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME
+FROM information_schema.SCHEMATA
+WHERE SCHEMA_NAME = 'azerothcms';
+```
+
+连接被拒绝时先核对服务与端口。登录失败时检查账号、主机和凭据。应用报未知数据库时检查库名及初始化状态。不要用重建数据库处理连接错误。
+
+## 首版结构建议
+
+使用 InnoDB、`utf8mb4` 与 UTC 时间。保留原始游戏 ID，版本字符串按原样保存。将一次导入分配给独立批次，同版本重新导入时也能验证新结果后再切换。
+
+- **`game_builds`**　`id` 为内部主键，`(product, version)` 唯一。保留来源版本文本，避免把 `12.1.10` 和 `12.1.9` 当作普通字符串排序。
+- **`sync_runs`**　`id` 为批次主键，关联 `build_id`，记录 `locale`、`status`、开始与完成时间、两表行数、有效关联数和失败摘要。首版每批只含一种语言。
+- **`game_items`**　以 `(run_id, item_id)` 为主键。保存分类、子类、图标文件 ID、品质、基础等级与装备位置。游戏 ID 使用非负整数，缺失属性允许为空。
+- **`game_item_locales`**　主键为 `(run_id, locale, item_id)`，通过 `(run_id, item_id)` 关联基础物品，保存 `name`。另建 `(run_id, locale, name, item_id)` 索引支持名称前缀查询。
+- **`game_releases`**　以 `(product, locale)` 为主键，指向当前批次 `run_id`。发布前验证批次的产品、语言和状态。保留旧批次，便于[回退](/operations)。
+
+## 查询示例
+
+以下 SQL 仅供迁移完成后核对。用同一条查询确定发布批次和详情，避免切换版本时跨批次拼接。应用接入时将条件值参数化。
+
+```sql
+SELECT b.version, i.item_id, t.name, i.icon_file_data_id
+FROM game_releases r
+JOIN sync_runs s ON s.id = r.run_id AND s.locale = r.locale
+JOIN game_builds b ON b.id = s.build_id AND b.product = r.product
+JOIN game_items i ON i.run_id = s.id
+JOIN game_item_locales t ON t.run_id = i.run_id
+  AND t.item_id = i.item_id AND t.locale = r.locale
+WHERE r.product = 'wow' AND r.locale = 'zhCN' AND i.item_id = 25;
+```
+
+当已发布的批次对应 `12.1.7.71586` 时，样本预期为 `25`、破损的短剑、`135274`。没有发布记录时应报告数据尚未就绪，不能直接取最后写入的批次。
+
+## 迁移约定
+
+首个迁移需包含主外键、唯一约束和必要索引。先在隔离空库应用，再用已有样本验证升级。生成的 SQL 与模型修改一起评审。新增字段优先允许旧代码读取，完成回填和验证后再收紧约束。
+
+主站账号只授予所需查询权限，同步账号写入批次与发布记录，结构迁移独立授权。日常运行环境不依赖管理员账号。详细导入规则见 [Wago 数据同步](/sync)。

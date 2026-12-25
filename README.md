@@ -1,0 +1,43 @@
+# AzerothCMS
+
+在仓库根目录运行 `pnpm install`，然后使用 `pnpm dev` 同时启动主站和开发文档。
+
+| 应用 | 单独启动 | 本地地址 |
+| --- | --- | --- |
+| 主站 | `pnpm --filter web dev` | http://localhost:3000 |
+| 开发文档 | `pnpm --filter docs dev` | http://localhost:3001 |
+
+开发文档统一使用 MDX，入口为 `apps/docs/app/page.mdx`。运行 `pnpm --filter docs build` 可以单独构建文档站。
+
+## 提交规范
+
+使用 Angular 风格的英文标题，格式为 `type(scope): emoji description`。范围可省略。
+类型和范围使用小写英文，英文冒号后空一格，放一个表情符号，再空一格写英文祈使句，首词小写，末尾不加句号。
+标题后空一行，先写中文正文，再空一行写含义对应的英文正文。两段都应说明改动及原因。
+
+常用搭配包括 `feat ✨`、`fix 🐛`、`docs 📝`、`refactor ♻️`、`perf ⚡️`、`test ✅`、`build 📦` 和 `ci 👷`。
+
+```text
+docs(docs): 📝 document the commit message format
+
+明确表情符号的位置，并用双语示例说明正文格式，方便贡献者统一提交记录。
+
+Clarify emoji placement and show a bilingual body so contributors can follow the same format.
+```
+
+## 开发手册
+
+- [本地环境](apps/docs/app/setup/page.mdx) · [架构与边界](apps/docs/app/architecture/page.mdx)
+- [MySQL 模型](apps/docs/app/database/page.mdx) · [Wago 同步](apps/docs/app/sync/page.mdx) · [物品接口](apps/docs/app/api/page.mdx)
+- [页面与组件](apps/docs/app/frontend/page.mdx) · [协作与提交](apps/docs/app/contributing/page.mdx)
+- [测试与验收](apps/docs/app/testing/page.mdx) · [发布与恢复](apps/docs/app/operations/page.mdx)
+
+主站当前为示例页面，数据层与业务接口处于设计阶段。开发文档站可独立运行，无需数据库。
+
+## 共享 UI
+
+在仓库根目录执行 `pnpm dlx shadcn@latest add button -c apps/web` 可添加按钮组件。当前项目已有该组件，直接从共享包导入即可。
+
+```tsx
+import { Button } from "@workspace/ui/components/button"
+```

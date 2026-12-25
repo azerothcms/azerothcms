@@ -1,0 +1,42 @@
+export const metadata = { title: "Wago 数据同步" }
+
+# Wago 数据同步
+
+> **接口已抽样，导入器待实现。** 示例使用历史客户端版本 `12.1.7.71586`。它是复现基准，不能代表当前最新版本。
+
+## 锁定输入
+
+[Wago API 清单](https://wago.tools/apis)提供版本及文件相关接口。DB2 CSV 来自站点的表格导出功能，路径、字段或可用性可能变化。上线前需确认使用条件、访问频率及资源再分发权限。
+
+```powershell
+$build = Invoke-RestMethod 'https://wago.tools/api/builds/wow/latest'
+$build | Select-Object product, version
+```
+
+确认 `product` 为 `wow` 且 `version` 非空。一次同步只解析一次版本。将下方两条 URL 的版本同时替换为取得的值，语言统一为 `zhCN`。复现历史样本时保留示例版本。
+
+```text
+https://wago.tools/db2/Item/csv?build=12.1.7.71586&locale=zhCN
+https://wago.tools/db2/ItemSparse/csv?build=12.1.7.71586&locale=zhCN
+```
+
+## 物品字段映射
+
+- `Item.ID` 与 `ItemSparse.ID` 对应 `item_id`。以同一批次的 ID 关联，禁止按行号拼接。
+- `Item.ClassID`、`SubclassID` 分别映射为 `class_id`、`subclass_id`。`IconFileDataID` 映射为 `icon_file_data_id`，缺失时使用占位图。
+- `ItemSparse.Display_lang` 写入 `name`，语言来自请求上下文。空白名称进入异常统计并排除在可搜索集合外。
+- `ItemSparse.OverallQualityID`、`ItemLevel`、`InventoryType` 分别对应 `quality_id`、`base_item_level`、`inventory_type`。零值单独保留，未知值使用 `null`。基础等级不代表强化后的实际装备等级。
+
+## 导入与发布
+
+1. 为产品和语言限制并发导入，建立 `sync_runs` 记录并进入 `loading`。记录固定版本、语言、来源路径和导入程序版本。常规轮询遇到已发布的同版本可跳过。
+2. 流式下载至临时文件，确认 HTTP 状态、响应类型与必需表头。拒绝 HTML 错误页、空响应和截断内容。按字段名解析，处理 UTF-8 BOM、带引号的逗号、换行和转义引号。
+3. 分批写入新批次。分别统计两个文件的行数、重复 ID、缺失名称、单边 ID 和成功关联数。失败重试使用新批次，避免混入半成品。
+4. 进入 `validating`。缺必需字段、重复主键、无法解析的 ID 或零条有效关联时标为 `failed`。若有效数相对上次明显下滑，保留待核查状态并暂停发布。单边记录单独统计，不能假定两表完全相同。
+5. 校验通过后标为 `ready`。用短事务锁定对应发布记录，核对旧批次未被其他任务替换，再写入新 `run_id`。发布状态由 `game_releases` 表示，旧批次可继续保留为 `ready`。
+
+## 异常与存储
+
+超时和临时服务错误采用有限重试。遇到限流遵守上游等待提示。若版本不存在、访问被拒绝或表结构改变，停止当前批次并记录原因，避免持续请求。首次同步失败时主站返回[数据未就绪](/api)。
+
+磁盘紧张时只下载所需两张表。优先清理已确认无复用价值的临时文件，保留当前和可回退批次及其来源记录。图标按需加载，先验证图片格式和使用权限。无需镜像全部游戏文件。

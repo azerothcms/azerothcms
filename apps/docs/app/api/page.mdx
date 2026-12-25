@@ -1,0 +1,75 @@
+export const metadata = { title: "物品查询接口" }
+
+# 物品查询接口
+
+> **设计草案**　当前主站尚未提供以下路由。示例展示建议的数据契约，不能作为在线接口测试结果。
+
+## 列表与搜索
+
+`GET /api/items` 读取正式服简体中文的已发布数据。初版固定 `wow` 和 `zhCN`，避免接受未导入的产品或语言。
+
+- `q` 去除首尾空白后最多 80 个字符。空值浏览列表，纯十进制数字按正整数 ID 精确匹配，其余文本按名称前缀查询。将 SQL 通配符作为普通输入处理。
+- `quality` 和 `classId` 可选，均为非负整数。多个条件同时生效。品质 `0` 是有效条件。
+- `page` 从 1 开始，`pageSize` 默认 20，上限 100。先按 ID 升序稳定排序，再分页。多读一行判断 `hasMore`。
+- 首次响应带回 `runId`，翻页时可传回相同 `runId`。如果它不再是当前批次，返回 `409 VERSION_CHANGED`，页面刷新至第一页。
+
+```http
+GET /api/items?q=25&page=1&pageSize=20
+```
+
+```json
+{
+  "product": "wow",
+  "locale": "zhCN",
+  "version": "12.1.7.71586",
+  "runId": "101",
+  "page": 1,
+  "pageSize": 20,
+  "hasMore": false,
+  "items": [{ "id": 25, "name": "破损的短剑", "iconFileDataId": 135274 }]
+}
+```
+
+`runId` 是内部批次标识，示例值为虚构数据。用字符串传输，避免大型数据库主键在浏览器中丢失精度。
+
+## 详情
+
+`GET /api/items/25` 返回与列表相同的产品、语言、版本和批次信息。`item` 复用列表字段，并增加分类、品质、装备位置和基础等级。以下空值用于演示客户端降级行为。
+
+```json
+{
+  "product": "wow",
+  "locale": "zhCN",
+  "version": "12.1.7.71586",
+  "runId": "101",
+  "item": {
+    "id": 25,
+    "name": "破损的短剑",
+    "iconFileDataId": 135274,
+    "classId": 2,
+    "subclassId": 7,
+    "qualityId": null,
+    "inventoryType": null,
+    "baseItemLevel": null
+  }
+}
+```
+
+## 异常响应
+
+- `200` 搜索无结果时返回空 `items`，同时返回 `hasMore: false`。
+- `400 INVALID_ARGUMENT` 表示 ID、筛选或分页参数非法。返回字段名和可读提示。
+- `404 ITEM_NOT_FOUND` 表示当前批次不存在该详情。`409 VERSION_CHANGED` 表示翻页时版本已切换。
+- `503 DATA_NOT_READY` 表示尚无发布批次。数据库暂不可用时返回 `503 SERVICE_UNAVAILABLE`，记录内部错误，避免回传 SQL 或连接信息。
+
+```json
+{
+  "error": {
+    "code": "INVALID_ARGUMENT",
+    "field": "page",
+    "message": "页码必须大于零"
+  }
+}
+```
+
+查询层要限制输入长度与数值范围，使用参数化查询和固定排序字段。先用[验收用例](/testing)验证空结果、异常与批次切换，再决定是否增加缓存。

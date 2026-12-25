@@ -1,0 +1,54 @@
+export const metadata = { title: "本地开发" }
+
+# 本地开发
+
+> **现有流程**　以下命令在仓库根目录运行。Windows 工作目录为 `C:\code\azerothcms`。首次启动只需要 Node.js 和 pnpm。
+
+## 准备环境
+
+根配置声明 Node.js `>=20.9.0`，开发环境建议使用 Node.js 24。包管理器按根 `package.json` 固定为 `pnpm@11.25.0`。先检查实际执行路径，尤其是安装了多个 Node 版本时。
+
+```powershell
+Get-Command node,pnpm -All
+node --version
+pnpm --version
+pnpm install --frozen-lockfile
+```
+
+若版本管理器提示找不到主目录，先在新终端确认已选中可用的 Node 版本。若锁文件与清单不匹配，检查本次依赖改动和 pnpm 版本，保留锁文件以便比较。
+
+## 启动与验证
+
+```bash
+pnpm --filter web dev
+```
+
+在另一终端运行文档站。需要同时启动两个应用时，也可直接在根目录运行 `pnpm dev`，无需重复启动。
+
+```bash
+pnpm --filter docs dev
+```
+
+- [主站](http://localhost:3000) 显示示例页，在输入框外按 `D` 可切换主题。
+- [文档站](http://localhost:3001) 显示开发手册，点击侧栏后地址栏应切换到对应章节。终端按 `Ctrl+C` 停止该进程。
+
+## Windows 排障
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort 3000,3001,3306 |
+  Select-Object LocalPort,OwningProcess
+Get-Service MySQL
+git check-ignore -v apps/web/.env.local
+```
+
+只会列出已监听的端口。若端口被占用，先核对进程归属。若主站构建时下载字体失败，检查 `apps/web/app/layout.tsx` 中的 Google 字体及构建环境网络，单独构建 docs 可隔离问题。
+
+## 本地连接配置
+
+本机主站已预留 `apps/web/.env.local`。新环境可按以下占位示例配置，替换用户名和密码，并对连接串中的特殊字符做 URL 编码。文档站无需该变量。当前示例主站还没有读取数据库的代码。
+
+```dotenv
+DATABASE_URL=mysql://APP_USER:APP_PASSWORD@127.0.0.1:3306/azerothcms
+```
+
+Git 应报告该文件被 `.env*` 忽略。连接串仅供服务端使用，避免放进公开变量、构建输出或日志。独立同步进程将来应单独注入配置。连接与库是否存在可分别通过 [MySQL 只读检查](/database)确认。
