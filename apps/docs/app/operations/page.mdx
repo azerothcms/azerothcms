@@ -68,7 +68,7 @@ db.lei.cool {
 - deploy/native/deploy.sh：只允许 azdeploy 用户运行，接收 GitHub main 对应的已验证 Linux 发布包，检查 SHA、包长度、文件及 SHA256 后准备独立 release，Web/Docs 已由 CI 构建通过才切换 current，健康检查失败恢复原有指针。首次可使用 prepare 先上传并解包，再迁移和导入数据库，最后 deploy 激活；rollback 仅允许已准备的版本。迁移目录变更需要管理员先备份、迁移并为该 SHA 创建审批标记，不自动执行破坏性迁移。
 - deploy/native/azerothcms-web.service、Caddyfile、azerothcms.sudoers：固定 Node 路径及回环端口，Web 服务以 azweb 身份运行；sudo 仅允许 azdeploy 启停这一项服务。
 - deploy/native/ssh-deploy.sh 为生产 SSH 公钥的受限命令，仅接受 prepare 或 receive、完整 Git SHA、SHA256 和字节数，通过 SSH stdin 传输发布包，不接受任意 shell 命令。以 root 安装两个脚本到 /usr/local/libexec 并保持 root 所有权，authorized_keys 中启用 restrict 和 command。
-- .github/workflows/ci-deploy.yml：每次 main 推送、PR 进行验证；GitHub Ubuntu runner 使用官方预装的临时原生 MySQL 8.0 作兼容性回归，不使用 Docker。生产 MySQL 8.4 LTS 对应本地通过的验收。部署任务只有仓库变量 DEPLOY_ENABLED=true、main、测试全通过且 production 环境可用时才会运行。DEPLOY_HOST/DEPLOY_PORT 为变量，DEPLOY_SSH_KEY/DEPLOY_KNOWN_HOSTS 为 Secrets；服务器主机公钥必须独立核对，不能关闭 SSH 校验。
+- .github/workflows/ci-deploy.yml：每次 main 推送、PR 进行验证；GitHub Ubuntu runner 使用官方预装的临时原生 MySQL 8.0 作兼容性回归，不使用 Docker。生产 MySQL 8.4 LTS 对应本地通过的验收。部署任务只有仓库变量 DEPLOY_ENABLED=true、main、测试全通过且 production 环境可用时才会运行。DEPLOY_HOST/DEPLOY_PORT 优先使用 Secrets（兼容 Variables），DEPLOY_SSH_KEY/DEPLOY_KNOWN_HOSTS 为 Secrets；服务器主机公钥必须独立核对，不能关闭 SSH 校验。
 - 目前服务器已核实 2 GiB Swap、Caddy 已安装、从 Gitee 官方镜像同步的 NVM 0.42.0 Git 提交与上游一致，Node.js 26.15.1 和 pnpm 11.25.0 已成功安装。MySQL 已通过回环监听验证，数据库及三套账号权限文件已创建，部署与服务账号及 /www/azerothcms 已准备，网站服务仍在首次配置过程中，尚未上线。
 
 ### 权限与启用顺序
@@ -85,10 +85,15 @@ db.lei.cool {
 - GitHub Actions 在 Ubuntu x86_64、Node 26.15.1/pnpm 11.25.0 上执行依赖安装、全部检查和 Web/Docs 构建。
 - deploy/native/pack.sh 从精确 Git SHA 归档源码，附带已装好的 Linux node_modules 和构建输出；检查依赖软链接只指向包内，重新解包并验证数据库连接、同步 status 及网站启动。归档与 SHA256 存为同次 Actions artifact，不推送凭据或数据库。
 - 同次流水线的 production job 下载验证产物，用固定主机公钥、专用受限 SSH 密钥向服务器发送归档标准输入；服务端限制 2 GiB，验证实际字节数、SHA256、提交标记及构建文件，完整解包后才执行原子切换及健康检查。服务器本身不执行 git fetch、pnpm install 或构建。通过 CI 的 prepare 模式可先解包而不启动网站，管理员先完成迁移及首次正式服数据发布，再手工 deploy 同一 SHA。
-- GitHub repository variables: DEPLOY_ENABLED 默认未开启，DEPLOY_MODE 可设 prepare（首次，仅解包）或 receive（自动部署），DEPLOY_HOST 和 DEPLOY_PORT 为服务器的 SSH 地址和端口；SSH secrets 仍为 DEPLOY_SSH_KEY 和 DEPLOY_KNOWN_HOSTS。部署前从 GitHub API 核对目标 SHA 仍是 main 最新提交。
+- GitHub repository variables: DEPLOY_ENABLED 默认未开启，DEPLOY_MODE 可设 prepare（首次，仅解包）或 receive（自动部署），DEPLOY_HOST 和 DEPLOY_PORT 优先读取 Secrets，兼容原有 Variables；SSH secrets 仍为 DEPLOY_SSH_KEY 和 DEPLOY_KNOWN_HOSTS。部署前从 GitHub API 核对目标 SHA 仍是 main 最新提交。
 - 也可在 Windows 下载同次 Actions artifact，并通过 SCP 传给服务器的管理员（非受限 GitHub SSH 密钥），在服务器用 azdeploy 执行 deploy/native/deploy.sh prepare SHA SHA256 size 并从归档 stdin 读取。线上启用之前，仍须核实真实 GitHub Actions Linux 打包和用户服务器接收结果，本机 Windows 静态检查不等于上线验证。
 
 
 ### MySQL 首次连接的可信公钥
 
 对使用默认 caching_sha2_password 认证的新账号，应用从 DATABASE_SERVER_PUBLIC_KEY_FILE 读取受信任的 MySQL RSA 公钥，传给 mysql2，仍禁止未验证的公钥获取。MySQL 8.4 的默认数据目录公钥是 /var/lib/mysql/public_key.pem；管理员核实后复制到 /etc/azerothcms/mysql-public.pem（0644），并在三份 0600 环境文件添加 DATABASE_SERVER_PUBLIC_KEY_FILE=/etc/azerothcms/mysql-public.pem；父目录允许服务用户读取公开的公钥文件，不改变凭据权限。CI 同样从临时 MySQL 服务复制公钥并固定使用。禁止复制 private_key.pem；密钥轮换后须同步新的可信公钥再启动服务。数据库连接仅限回环地址，远程连接还须独立配置经验证的 TLS。
+
+
+### 组织级部署凭据
+
+允许在 GitHub Organization Actions Secrets 统一管理 DEPLOY_HOST、DEPLOY_PORT、DEPLOY_SSH_KEY、DEPLOY_KNOWN_HOSTS，Repository access 选择 Selected repositories 且仅授权 azerothcms 仓库。服务器地址和端口优先读取 Secrets，兼容仓库 Variables（默认端口 22）；部署开关 DEPLOY_ENABLED 与 DEPLOY_MODE 必须保留为该仓库自己的 Variables，不要在组织层级统一启用。正式部署 job 使用 production 环境并仅允许受信任 main。生产 MySQL 凭据、root 密码仍仅保存在服务器，不能存入 GitHub。组织级 Secrets 不适用于 GitHub Free 组织的私有仓库；遇到该限制使用仓库级 Secrets 或核实组织计划。
