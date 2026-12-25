@@ -16,6 +16,7 @@
   "dependencies": {
     "@workspace/database": "workspace:*",
     "@workspace/ui": "workspace:*",
+    "geist": "1.10.0",
     "lucide-react": "^1.96.0",
     "next": "16.5.1",
     "next-themes": "^0.4.6",

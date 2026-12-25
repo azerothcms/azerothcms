@@ -1,13 +1,16 @@
 import type { Metadata } from "next"
-import { Geist, Geist_Mono } from "next/font/google"
+import { GeistSans } from "geist/font/sans"
+import { GeistMono } from "geist/font/mono"
 import "@workspace/ui/globals.css"
 import { ThemeProvider } from "@/components/theme-provider"
 import { HeaderLinks, SiteHeader } from "@/components/site-header"
-import { Suspense } from "react"
+import { Suspense, type CSSProperties } from "react"
 import { cn } from "@workspace/ui/lib/utils"
 
-const geist = Geist({ subsets: ["latin"], variable: "--font-sans" })
-const fontMono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono" })
+const fontVariables = {
+  "--font-sans": "var(--font-geist-sans)",
+  "--font-mono": "var(--font-geist-mono)",
+} as CSSProperties
 
 export const metadata: Metadata = {
   title: {
@@ -24,11 +27,12 @@ export default function RootLayout({
     <html
       lang="zh-CN"
       suppressHydrationWarning
+      style={fontVariables}
       className={cn(
         "antialiased",
-        fontMono.variable,
+        GeistMono.variable,
         "font-sans",
-        geist.variable
+        GeistSans.variable
       )}
     >
       <body>

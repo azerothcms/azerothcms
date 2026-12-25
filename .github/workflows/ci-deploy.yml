@@ -48,12 +48,12 @@ jobs:
       - run: pnpm --filter web build
       - run: pnpm --filter docs build
       - run: pnpm typecheck
-      - run: bash -n deploy/native/deploy.sh && bash -n deploy/native/ssh-deploy.sh && bash -n deploy/native/pack.sh
+      - run: bash -n deploy/native/deploy.sh && bash -n deploy/native/ssh-deploy.sh && bash -n deploy/native/pack.sh && bash -n deploy/native/deploy-cnb.sh
       - name: Build and verify relocatable Linux release
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_TRANSPORT == 'bundle'
         run: bash deploy/native/pack.sh "$GITHUB_SHA" "$RUNNER_TEMP/azerothcms-$GITHUB_SHA.tar.gz"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_TRANSPORT == 'bundle'
         with:
           name: azerothcms-${{ github.sha }}
           path: |
@@ -63,9 +63,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  deploy:
+  sync_cnb:
     needs: verify
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    uses: ./.github/workflows/sync-cnb.yml
+    permissions:
+      contents: read
+    secrets:
+      CNB_SYNC_TOKEN: ${{ secrets.CNB_SYNC_TOKEN }}
+
+  deploy_cnb:
+    needs: sync_cnb
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true' && vars.DEPLOY_TRANSPORT == 'cnb'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     environment: production
@@ -75,7 +84,53 @@ jobs:
     env:
       DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
       DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT || '22' }}
-      DEPLOY_MODE: ${{ vars.DEPLOY_MODE || 'receive' }}
+      DEPLOY_MODE: ${{ vars.DEPLOY_MODE || 'prepare' }}
+      SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+    steps:
+      - name: Refuse superseded mirror commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(git ls-remote https://cnb.cool/lei/azerothcms.git refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+      - name: Ask server to pull verified CNB main
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$DEPLOY_PORT" =~ ^[0-9]+$ && "$DEPLOY_PORT" -ge 1 && "$DEPLOY_PORT" -le 65535 ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$DEPLOY_MODE" == prepare || "$DEPLOY_MODE" == receive ]]
+          [[ -n "$SSH_KEY" && -n "$SSH_KNOWN_HOSTS" ]]
+          umask 077
+          credentials=$(mktemp -d)
+          trap 'rm -rf -- "$credentials"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$credentials/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$credentials/known_hosts"
+          ssh -T -n -i "$credentials/key" -p "$DEPLOY_PORT" \
+            -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$credentials/known_hosts" \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+            "azdeploy@$DEPLOY_HOST" "pull-$DEPLOY_MODE $GITHUB_SHA"
+      - name: Verify public HTTPS health
+        if: vars.DEPLOY_MODE == 'receive'
+        run: curl --fail --silent --show-error --retry 3 --max-time 15 https://db.lei.cool/api/health
+
+  deploy_bundle:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true' && vars.DEPLOY_TRANSPORT == 'bundle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: production
+    concurrency:
+      group: azerothcms-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT || '22' }}
+      DEPLOY_MODE: ${{ vars.DEPLOY_MODE || 'prepare' }}
       SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
     steps:
@@ -112,5 +167,5 @@ jobs:
             -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
             "azdeploy@$DEPLOY_HOST" "$DEPLOY_MODE $GITHUB_SHA $digest $size" < "$archive"
       - name: Verify public HTTPS health
-        if: vars.DEPLOY_MODE != 'prepare'
+        if: vars.DEPLOY_MODE == 'receive'
         run: curl --fail --silent --show-error --retry 3 --max-time 15 https://db.lei.cool/api/health
