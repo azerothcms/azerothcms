@@ -87,3 +87,8 @@ db.lei.cool {
 - 同次流水线的 production job 下载验证产物，用固定主机公钥、专用受限 SSH 密钥向服务器发送归档标准输入；服务端限制 2 GiB，验证实际字节数、SHA256、提交标记及构建文件，完整解包后才执行原子切换及健康检查。服务器本身不执行 git fetch、pnpm install 或构建。通过 CI 的 prepare 模式可先解包而不启动网站，管理员先完成迁移及首次正式服数据发布，再手工 deploy 同一 SHA。
 - GitHub repository variables: DEPLOY_ENABLED 默认未开启，DEPLOY_MODE 可设 prepare（首次，仅解包）或 receive（自动部署），DEPLOY_HOST 和 DEPLOY_PORT 为服务器的 SSH 地址和端口；SSH secrets 仍为 DEPLOY_SSH_KEY 和 DEPLOY_KNOWN_HOSTS。部署前从 GitHub API 核对目标 SHA 仍是 main 最新提交。
 - 也可在 Windows 下载同次 Actions artifact，并通过 SCP 传给服务器的管理员（非受限 GitHub SSH 密钥），在服务器用 azdeploy 执行 deploy/native/deploy.sh prepare SHA SHA256 size 并从归档 stdin 读取。线上启用之前，仍须核实真实 GitHub Actions Linux 打包和用户服务器接收结果，本机 Windows 静态检查不等于上线验证。
+
+
+### MySQL 首次连接的可信公钥
+
+对使用默认 caching_sha2_password 认证的新账号，应用从 DATABASE_SERVER_PUBLIC_KEY_FILE 读取受信任的 MySQL RSA 公钥，传给 mysql2，仍禁止未验证的公钥获取。MySQL 8.4 的默认数据目录公钥是 /var/lib/mysql/public_key.pem；管理员核实后复制到 /etc/azerothcms/mysql-public.pem（0644），并在三份 0600 环境文件添加 DATABASE_SERVER_PUBLIC_KEY_FILE=/etc/azerothcms/mysql-public.pem；父目录允许服务用户读取公开的公钥文件，不改变凭据权限。CI 同样从临时 MySQL 服务复制公钥并固定使用。禁止复制 private_key.pem；密钥轮换后须同步新的可信公钥再启动服务。数据库连接仅限回环地址，远程连接还须独立配置经验证的 TLS。

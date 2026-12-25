@@ -37,6 +37,9 @@ jobs:
           CREATE USER 'azci'@'127.0.0.1' IDENTIFIED BY 'azci_test_only';
           GRANT ALL PRIVILEGES ON azerothcms_ci.* TO 'azci'@'127.0.0.1';
           SQL
+          sudo install -m 0644 /var/lib/mysql/public_key.pem "$RUNNER_TEMP/mysql-public.pem"
+          openssl pkey -pubin -in "$RUNNER_TEMP/mysql-public.pem" -noout
+          printf 'DATABASE_SERVER_PUBLIC_KEY_FILE=%s\n' "$RUNNER_TEMP/mysql-public.pem" >> "$GITHUB_ENV"
       - run: pnpm --filter @workspace/database migrate
       - run: pnpm --filter web lint
       - run: pnpm --filter @workspace/database test

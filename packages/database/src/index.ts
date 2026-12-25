@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { drizzle } from "drizzle-orm/mysql2"
 import { createPool } from "mysql2/promise"
 
@@ -14,12 +15,19 @@ export function openDatabase(url = process.env.DATABASE_URL) {
   ) {
     throw new Error("Expected mysql://user:password@host:port/database")
   }
+  // Full caching_sha2_password authentication must use a trusted server key.
+  // Do not enable unverified public-key retrieval.
+  const publicKeyFile = process.env.DATABASE_SERVER_PUBLIC_KEY_FILE
+  const serverPublicKey = publicKeyFile
+    ? readFileSync(publicKeyFile, "utf8")
+    : undefined
   const pool = createPool({
     host: target.hostname,
     port: Number(target.port || 3306),
     user: decodeURIComponent(target.username),
     password: decodeURIComponent(target.password),
     database: target.pathname.slice(1),
+    serverPublicKey,
     charset: "utf8mb4",
     timezone: "Z",
     connectionLimit: 5,
@@ -31,7 +39,12 @@ export function openDatabase(url = process.env.DATABASE_URL) {
   )
   return { db: drizzle(pool), pool }
 }
-export { findPublishedItem, findPublishedRelease, listPublishedReleases, searchReleaseItems } from "./items.ts"
+export {
+  findPublishedItem,
+  findPublishedRelease,
+  listPublishedReleases,
+  searchReleaseItems,
+} from "./items.ts"
 export type {
   PoolConnection,
   ResultSetHeader,
