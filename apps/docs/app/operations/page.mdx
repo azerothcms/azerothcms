@@ -106,18 +106,18 @@ db.lei.cool {
 
 ## CNB 国内镜像发布（替代跨境大包传输）
 
-用户明确调整部署路径：GitHub 仍是唯一开发主仓库（main），公开 CNB 镜像 https://cnb.cool/lei/azerothcms 仅作为国内下载源。实际核验 CNB main 当前提交 e8c3327，与 GitHub main 一致。禁止双向同步、强推、自动 rebase 和未验证的目标覆盖。
+GitHub 是唯一开发仓库，CNB 镜像 https://cnb.cool/lei/azerothcms 是国内服务器的代码来源。镜像同步遵循用户维护的独立工作流，CNB 不作为开发仓库。
 
 ### 单向同步和安全边界
 
-GitHub Actions verify 先执行现有数据库、同步、参数、类型、构建验证；主分支通过后调用独立可复用工作流 .github/workflows/sync-cnb.yml（只传 CNB_SYNC_TOKEN，不传部署 SSH 凭据），执行用户指定的 [CNB 官方 git-sync 插件](https://docs.cnb.cool/zh/plugin/public/tencentcom/git-sync.html)。官方插件[源码与参数](https://cnb.cool/cnb/plugins/tencentcom/git-sync)确认可从 GitHub 推送至 CNB。GitHub Runner 使用该插件容器，服务器仍完全无 Docker。仅同步 main 分支（PLUGIN_BRANCH=main），push 模式，不同步 tags，不设置非空 PLUGIN_FORCE（已核对 v1.3.0 源码中非空值会加 --force，不能误用字符串 false）。每次同步前核对 CNB 当前 SHA 是 GitHub 本次 SHA 的祖先；同步后核对两端完全一致；拒绝新出现的分叉，不自动覆盖任何目标提交。
+独立的 .github/workflows/sync-cnb.yml 由用户维护，每次 push 触发，使用 [CNB 官方 git-sync 插件](https://docs.cnb.cool/zh/plugin/public/tencentcom/git-sync.html) 和 CNB_SYNC_TOKEN 同步镜像。目前用户配置 PLUGIN_FORCE=true，因此 CNB 必须仅作为镜像，不得在 CNB 独立提交。ci-deploy.yml 不调用该工作流；其 verify 完成后才允许部署，并等待 GitHub main 和 CNB main 的 SHA 精确一致。同步与部署互相独立，镜像同步本身不代表生产验证通过。
 
 CNB 访问令牌 [官方说明](https://docs.cnb.cool/zh/guide/access-token.html)：只授权 lei/azerothcms 代码读写，GitHub Organization Secrets 的 CNB_SYNC_TOKEN 仅授予 AzerothCMS 仓库。HTTPS 用户名 cnb。服务器镜像目前公开，拉取不需要任何令牌；如果未来为私有，应另设只读部署令牌，绝不将同步写令牌配置到服务器或提交仓库。
 
 ### 原生镜像拉取和发布
 
 - 取消旧的耗时 GitHub → 服务器大包传输；部署启用变量先保持 false。镜像同步默认进行，服务器部署必须显式设置 DEPLOY_TRANSPORT=cnb（或明确选择 DEPLOY_TRANSPORT=bundle 回退），避免旧 DEPLOY_ENABLED=true 意外触发；只有 bundle 模式才生成原 CI 构建包，无需删除已验证旧产物。
-- verify 成功、CNB 同步并确认准确 SHA 后，production job 通过已有专用 SSH 密钥仅发送 pull-prepare 或 pull-receive 与完整 SHA，不传输构建大包。现有 forced-command 保留 SHA/长度/摘要的旧包模式，以及严格验证新 CNB 命令；服务器使用新部署脚本（管理员复制并安装 root-owned 文件）。
+- verify 成功后，production job 等待独立 CNB 同步完成并核对准确 SHA，再通过专用 SSH 密钥发送 pull-prepare 或 pull-receive 和提交 SHA，不传输构建包。旧包模式和 CNB 命令仍由受限 SSH wrapper 严格验证；首次使用前安装新版脚本。
 - deploy/native/deploy-cnb.sh 仅 azdeploy 执行，从固定 CNB 公开仓库 HTTPS 拉取 main，要求 FETCH_HEAD 精确等于请求 SHA；独立 staging build，固定 Node/pnpm，腾讯国内 npm 注册源，使用 frozen lockfile 与正常完整性/TLS 校验，Web/Docs 依次构建以降低内存峰值，确认构建文件后移入 releases。首次 prepare 不激活；receive 复用原 deploy.sh 的原子 current 切换、健康检查、失败回滚、迁移审批。不得自动迁移或导入生产数据库。不同传输方式得到相同 SHA 的准备目录时安全复用完整已验收版本，不覆盖。
 - 首次由用户确认 DEPLOY_ENABLED=true、DEPLOY_MODE=prepare 并运行工作流，待 CNB 代码与服务器构建 SHA 已验证后，在空数据库迁移并恢复已校验四产品快照。手工上线成功后才切换 receive。若国内 npm 镜像缺少某个固定版本，失败并核实该版本同步状态，不使用不安全的依赖回退或修改锁文件来绕过。
 
