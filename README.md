@@ -44,6 +44,8 @@ pnpm --filter @workspace/sync start history import --limit 1 --min-free-gib 3
 
 ## 开发手册
 
+项目按阶段设计、验收、提交和预发布，并在阶段通过后自动推进，详见[开发路线图](apps/docs/app/roadmap/page.mdx)。
+
 - [本地环境](apps/docs/app/setup/page.mdx) · [架构与边界](apps/docs/app/architecture/page.mdx)
 - [MySQL 模型](apps/docs/app/database/page.mdx) · [Wago 同步](apps/docs/app/sync/page.mdx) · [历史 Build](apps/docs/app/builds/page.mdx) · [物品接口](apps/docs/app/api/page.mdx)
 - [页面与组件](apps/docs/app/frontend/page.mdx) · [协作与提交](apps/docs/app/contributing/page.mdx)

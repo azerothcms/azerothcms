@@ -19,6 +19,7 @@ const pages = [
   ["/", "项目概览", BookOpen],
   ["/setup", "本地开发", Terminal],
   ["/architecture", "架构与边界", Layers],
+  ["/roadmap", "开发路线图", ClipboardCheck],
   ["/database", "MySQL 数据模型", Database],
   ["/sync", "Wago 数据同步", RefreshCw],
   ["/builds", "历史 Build 目录", Layers],
