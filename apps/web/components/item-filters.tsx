@@ -1,7 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import { DEFAULT_PRODUCT, type Product } from "@workspace/database/products"
+import type { Product } from "@workspace/database/products"
+import { productHref } from "@/lib/product-query"
 import { Button } from "@workspace/ui/components/button"
 import { Field, FieldGroup, FieldLabel } from "@workspace/ui/components/field"
 import { Input } from "@workspace/ui/components/input"
@@ -85,10 +86,11 @@ export function ItemFilters({
   invalidField?: string
 }) {
   return (
-    <form action="/items" method="get" aria-label="物品筛选">
-      {product !== DEFAULT_PRODUCT && (
-        <input type="hidden" name="product" value={product} />
-      )}
+    <form
+      action={productHref("/items", product)}
+      method="get"
+      aria-label="物品筛选"
+    >
       {query && <input type="hidden" name="q" value={query} />}
       <FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <OptionalNumericField

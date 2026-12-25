@@ -10,7 +10,7 @@
     "lint": "eslint",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit",
-    "test:search": "node --test lib/search-query.test.mjs",
+    "test:search": "node --test lib/search-query.test.mjs lib/item-icon.test.mjs",
     "test:smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {

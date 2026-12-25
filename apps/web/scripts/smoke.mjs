@@ -3,69 +3,198 @@ import process from "node:process"
 import { PRODUCTS } from "@workspace/database/products"
 
 const base = process.argv[2] ?? "http://127.0.0.1:3100"
+const slugs = {
+  wow: "retail",
+  wow_classic: "classic",
+  wow_classic_era: "era",
+  wowf: "forever",
+  wow_classic_titan: "titan",
+  wow_anniversary: "anniversary",
+}
+assert.deepEqual(Object.keys(slugs), Object.keys(PRODUCTS))
+const homePath = (product = "wow") => "/" + slugs[product]
+const listPath = (product = "wow") => homePath(product) + "/items"
+const detailPath = (product, id) => listPath(product) + "/" + id
 const cases = [
-  ["/", ["AzerothCMS"]],
-  ["/items?q=25", ["破损的短剑", "ID 25"]],
-  ["/items?q=" + encodeURIComponent("破损的短剑"), ["破损的短剑", "ID 25"]],
+  [homePath(), ["AzerothCMS"]],
+  [listPath() + "?q=25", ["\u7834\u635f\u7684\u77ed\u5251", "ID 25"]],
   [
-    "/items?q=" + encodeURIComponent("不存在的物品azcmsvalidation"),
-    ["没有找到匹配的物品"],
+    listPath() + "?q=" + encodeURIComponent("\u7834\u635f\u7684\u77ed\u5251"),
+    ["\u7834\u635f\u7684\u77ed\u5251", "ID 25"],
   ],
-  ["/items?q=4294967296", ["搜索条件无效"]],
+  [
+    listPath() +
+      "?q=" +
+      encodeURIComponent("\u4e0d\u5b58\u5728\u7684\u7269\u54c1azcmsvalidation"),
+    ["\u6ca1\u6709\u627e\u5230\u5339\u914d\u7684\u7269\u54c1"],
+  ],
+  [listPath() + "?q=4294967296", ["\u641c\u7d22\u6761\u4ef6\u65e0\u6548"]],
 ]
-async function page(path) {
-  const response = await fetch(new URL(path, base))
+
+function assertCanonicalNavigation(html, path) {
+  const current = new URL(path, base)
+  for (const [tag] of html.matchAll(/<(?:a|form)\b[^>]*>/gi)) {
+    const destination = tag.match(/\b(?:href|action)="([^"]+)"/)?.[1]
+    if (!destination) continue
+    const target = new URL(decodeHtml(destination), current)
+    if (target.origin !== current.origin || target.pathname.startsWith("/api/"))
+      continue
+    assert.equal(
+      target.searchParams.has("product"),
+      false,
+      path + ": site link/action uses path scope"
+    )
+    assert.ok(
+      target.pathname !== "/" && !/^\/items(?:\/|$)/.test(target.pathname),
+      path + ": no legacy site link/action " + target.pathname
+    )
+  }
+  assert.ok(
+    ![...html.matchAll(/<input\b[^>]*>/gi)].some(
+      ([tag]) => tag.includes('name="product"') && tag.includes('type="hidden"')
+    ),
+    path + ": no hidden product query"
+  )
+}
+
+async function page(path, status = 200) {
+  const response = await fetch(new URL(path, base), { redirect: "manual" })
   const html = (await response.text())
     .replace(/<script[\s\S]*?<\/script>/g, "")
     .replace(/<!--[\s\S]*?-->/g, "")
   const visible = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")
-  assert.equal(response.status, 200, path)
+  assert.equal(response.status, status, path)
+  if (
+    status === 200 &&
+    Object.values(slugs).includes(new URL(path, base).pathname.split("/")[1])
+  ) {
+    assertCanonicalNavigation(html, path)
+    assert.ok(
+      visible.includes("AzerothCMS v0.9.0"),
+      path + ": current footer version"
+    )
+  }
   return { html, visible }
 }
 
-const selectedProduct = (html) => html.match(/\bdata-product="([^"]+)"/)?.[1]
-const hiddenProduct = (html, product) =>
-  [...html.matchAll(/<input\b[^>]*>/gi)].some(
-    ([tag]) =>
-      tag.includes('type="hidden"') &&
-      tag.includes('name="product"') &&
-      tag.includes('value="' + product + '"')
+async function redirect(path, pathname, query = "") {
+  const response = await fetch(new URL(path, base), { redirect: "manual" })
+  assert.equal(response.status, 308, path)
+  const location = response.headers.get("location")
+  assert.ok(location, path + ": redirect Location")
+  const target = new URL(location, base)
+  assert.equal(
+    target.origin,
+    new URL(base).origin,
+    path + ": same-origin redirect"
   )
+  assert.equal(target.pathname, pathname, path)
+  assert.deepEqual(
+    [...target.searchParams].sort(),
+    [...new URLSearchParams(query)].sort(),
+    path + ": preserve effective query"
+  )
+  assert.equal(
+    target.searchParams.has("product"),
+    false,
+    path + ": product removed"
+  )
+  console.log("PASS 308", path, target.pathname + target.search)
+}
+
+const selectedProduct = (html) => html.match(/\bdata-product="([^"]+)"/)?.[1]
 
 for (const [path, markers] of cases) {
   const { visible, html } = await page(path)
   for (const marker of markers)
     assert.ok(visible.includes(marker), path + ": " + marker)
-  if (path === "/" || path === "/items?q=25")
+  if (path === homePath() || path === listPath() + "?q=25")
     assert.equal(selectedProduct(html), "wow", "default product")
   console.log("PASS", path)
 }
 
+const filters = new URLSearchParams({
+  q: "\u7834\u635f\u7684\u77ed\u5251 %_! & +",
+  quality: "0",
+  classId: "2",
+  page: "3",
+  pageSize: "5",
+  runId: "42",
+}).toString()
+await redirect("/", homePath())
+await redirect("/items?q=25", listPath(), "q=25")
+await redirect("/items/25", detailPath("wow", 25))
+await redirect("/?product=wow_classic", homePath("wow_classic"))
+await redirect(
+  "/items?product=wow_classic&" + filters,
+  listPath("wow_classic"),
+  filters
+)
+await redirect(
+  "/items/25?product=wow_classic_titan&" + filters,
+  detailPath("wow_classic_titan", 25),
+  filters
+)
+await redirect(
+  "/items?product=wow_classic&q=0&page=0",
+  listPath("wow_classic"),
+  "q=0&page=0"
+)
+assert.ok(
+  (await page(listPath("wow_classic") + "?q=0&page=0")).visible.includes(
+    "\u641c\u7d22\u6761\u4ef6\u65e0\u6548"
+  )
+)
+await redirect("/retail?product=wow", homePath())
+await redirect(
+  "/classic/items?product=wow_classic&" + filters,
+  listPath("wow_classic"),
+  filters
+)
+await redirect(
+  "/anniversary/items/25?product=wow_anniversary&" + filters,
+  detailPath("wow_anniversary", 25),
+  filters
+)
+
 const invalid = "\u65e0\u6548\u7684\u6e38\u620f\u7248\u672c"
 const unpublished =
   "\u6682\u65e0\u5df2\u53d1\u5e03\u7684\u7269\u54c1\u6570\u636e"
+async function invalidProduct(path) {
+  const result = await page(path)
+  assert.ok(result.visible.includes(invalid), path + ": invalid product")
+  assert.equal(selectedProduct(result.html), undefined, path + ": no fallback")
+  console.log("PASS invalid product", path)
+}
 for (const productParam of [
   "product=bad",
   "product=__proto__",
   "product=wow&product=wow",
 ]) {
-  for (const pagePath of ["/?", "/items?q=25&"]) {
-    const path = pagePath + productParam
-    const result = await page(path)
-    assert.ok(result.visible.includes(invalid), path + ": invalid product")
-    assert.equal(
-      selectedProduct(result.html),
-      undefined,
-      path + ": no fallback"
-    )
-    console.log("PASS", path)
-  }
+  for (const pagePath of ["/?", "/items?q=25&", "/items/25?"])
+    await invalidProduct(pagePath + productParam)
+}
+for (const path of [
+  "/classic?product=wow",
+  "/classic/items?product=wow_classic&product=wow_classic",
+  "/titan/items/25?product=wow_anniversary",
+  "/retail/items?product=__proto__",
+])
+  await invalidProduct(path)
+for (const path of [
+  "/unknown-version",
+  "/unknown-version/items",
+  "/unknown-version/items/25",
+  "/CLASSIC/items",
+]) {
+  await page(path, 404)
+  console.log("PASS 404", path)
 }
 
 const publishedProducts = new Map()
 for (const product of Object.keys(PRODUCTS)) {
-  const home = await page("/?product=" + product)
-  const results = await page("/items?product=" + product + "&q=25")
+  const home = await page(homePath(product))
+  const results = await page(listPath(product) + "?q=25")
   const marker = selectedProduct(home.html)
   publishedProducts.set(product, Boolean(marker))
   if (marker) {
@@ -75,29 +204,25 @@ for (const product of Object.keys(PRODUCTS)) {
     assert.match(results.visible, /\b\d+\.\d+\.\d+\.\d+\b/)
     assert.ok(!results.visible.includes(unpublished))
   } else {
-    // A real import can be published after today; never assume which other
-    // products are absent, but reject any accidental default-product fallback.
     assert.notEqual(product, "wow", "default release is required")
     assert.ok(home.visible.includes(unpublished), product + ": not ready")
     assert.ok(results.visible.includes(unpublished), product + ": not ready")
     assert.equal(selectedProduct(results.html), undefined)
   }
-  if (product !== "wow") {
-    assert.ok(
-      hiddenProduct(home.html, product),
-      product + ": homepage form scope"
-    )
-    assert.ok(
-      hiddenProduct(results.html, product),
-      product + ": results form scope"
-    )
-  }
-  console.log("PASS product scope", product, marker ? "ready" : "not ready")
+  console.log(
+    "PASS canonical product scope",
+    product,
+    marker ? "ready" : "not ready"
+  )
 }
 
-for (const path of ["/", "/items?q=25"]) {
+for (const path of [
+  homePath(),
+  listPath() + "?q=25&quality=0&classId=2&page=3&pageSize=5&runId=42",
+]) {
   const { html } = await page(path)
   const options = new Map()
+  const listing = new URL(path, base).pathname.endsWith("/items")
   for (const [, tag, content] of html.matchAll(
     /<a\b([^>]*)>([\s\S]*?)<\/a>/g
   )) {
@@ -108,12 +233,12 @@ for (const path of ["/", "/items?q=25"]) {
     assert.ok(href, "product navigation href")
     assert.ok(!options.has(code), "no repeated product navigation option")
     options.set(code, state)
-    const target = new URL(href.replace(/&amp;/g, "&"), base)
-    assert.equal(target.searchParams.get("product") ?? "wow", code)
-    assert.equal(target.pathname, path.startsWith("/items") ? "/items" : "/")
-    assert.equal(
-      target.searchParams.get("q"),
-      path.startsWith("/items") ? "25" : null
+    const target = new URL(decodeHtml(href), base)
+    assert.equal(target.pathname, listing ? listPath(code) : homePath(code))
+    assert.deepEqual(
+      [...target.searchParams],
+      listing ? [["q", "25"]] : [],
+      "product switch clears foreign run and filters"
     )
     const label = decodeHtml(content.replace(/<[^>]*>/g, ""))
     assert.ok(label.includes(PRODUCTS[code]), code + ": canonical product name")
@@ -123,7 +248,7 @@ for (const path of ["/", "/items?q=25"]) {
     } else {
       assert.equal(state, "not-ready")
       assert.ok(
-        label.includes("准备中"),
+        label.includes("\u51c6\u5907\u4e2d"),
         code + ": published version not fabricated"
       )
       assert.doesNotMatch(label, /\b\d+\.\d+\.\d+\.\d+\b/)
@@ -356,24 +481,23 @@ for (const id of ["0", "4294967296", "1e3"]) {
 
 const localLinks = (html) =>
   [...html.matchAll(/\bhref="([^"]+)"/g)]
-    .map((match) => new URL(match[1].replace(/&amp;/g, "&"), base))
+    .map((match) => new URL(decodeHtml(match[1]), base))
     .filter((url) => url.origin === new URL(base).origin)
 for (const [product, runId] of readyDetails) {
-  if (product === "wow") continue
-  const scopedList = await page("/items?q=25&product=" + product)
+  const scopedList = await page(listPath(product) + "?q=25")
   const scopedLink = localLinks(scopedList.html).find(
-    (url) => url.pathname === "/items/25"
+    (url) => url.pathname === detailPath(product, 25)
   )
   assert.ok(scopedLink, product + ": detail link")
-  assert.equal(scopedLink.searchParams.get("product"), product)
+  assert.equal(scopedLink.searchParams.has("product"), false)
   assert.equal(scopedLink.searchParams.get("runId"), runId)
   const scopedDetail = await page(scopedLink.pathname + scopedLink.search)
   assert.equal(selectedProduct(scopedDetail.html), product)
   assert.ok(
     localLinks(scopedDetail.html).some(
       (url) =>
-        url.pathname === "/items" &&
-        url.searchParams.get("product") === product &&
+        url.pathname === listPath(product) &&
+        !url.searchParams.has("product") &&
         url.searchParams.get("q") === "25" &&
         url.searchParams.get("runId") === runId
     ),
@@ -381,16 +505,17 @@ for (const [product, runId] of readyDetails) {
   )
   console.log("PASS scoped detail links", product)
 }
-const listHtml = await page("/items?pageSize=3" + pinned)
+const listHtml = await page(listPath() + "?pageSize=3" + pinned)
 const next = localLinks(listHtml.html).find(
-  (url) => url.pathname === "/items" && url.searchParams.get("page") === "2"
+  (url) => url.pathname === listPath() && url.searchParams.get("page") === "2"
 )
 assert.ok(next, "next page link")
 assert.equal(next.searchParams.get("runId"), first.runId)
 assert.equal(next.searchParams.get("pageSize"), "3")
+assert.equal(next.searchParams.has("product"), false)
 const secondHtml = await page(next.pathname + next.search)
 const detailLink = localLinks(secondHtml.html).find(
-  (url) => url.pathname === "/items/" + second.items[0].id
+  (url) => url.pathname === detailPath("wow", second.items[0].id)
 )
 assert.ok(detailLink, "page 2 detail link")
 assert.equal(detailLink.searchParams.get("page"), "2")
@@ -401,16 +526,16 @@ assert.ok(detailHtml.visible.includes(String(second.items[0].id)))
 assert.ok(
   localLinks(detailHtml.html).some(
     (url) =>
-      url.pathname === "/items" &&
+      url.pathname === listPath() &&
       url.searchParams.get("page") === "2" &&
       url.searchParams.get("pageSize") === "3" &&
       url.searchParams.get("runId") === first.runId
   ),
   "detail back link pins page 2"
 )
-const filterHtml = await page("/items?" + filterParams + pinned)
+const filterHtml = await page(listPath() + "?" + filterParams + pinned)
 const filteredDetail = localLinks(filterHtml.html).find(
-  (url) => url.pathname === "/items/" + candidate.id
+  (url) => url.pathname === detailPath("wow", candidate.id)
 )
 assert.ok(filteredDetail, "filtered detail link")
 for (const [param, value] of new URLSearchParams(filterParams + pinned))
@@ -421,27 +546,37 @@ const filterDetailHtml = await page(
 assert.ok(
   localLinks(filterDetailHtml.html).some(
     (url) =>
-      url.pathname === "/items" &&
+      url.pathname === listPath() &&
       [...new URLSearchParams(filterParams + pinned)].every(
         ([param, value]) => url.searchParams.get(param) === value
       )
   ),
   "detail back link preserves filters"
 )
-for (const path of ["/items?q=25&runId=" + stale, "/items/25?runId=" + stale]) {
+for (const path of [
+  listPath() + "?q=25&runId=" + stale,
+  detailPath("wow", 25) + "?runId=" + stale,
+]) {
   const html = await page(path)
   assert.ok(
     html.visible.includes("\u6e38\u620f\u7248\u672c\u5df2\u53d8\u66f4"),
     path
   )
+  assert.equal(
+    selectedProduct(html.html),
+    undefined,
+    path + ": stale scope no fallback"
+  )
 }
 assert.ok(
-  (await page("/items/4294967295")).visible.includes(
+  (await page(detailPath("wow", 4294967295))).visible.includes(
     "\u672a\u627e\u5230\u7269\u54c1"
   )
 )
 assert.ok(
-  (await page("/items/0")).visible.includes("\u65e0\u6548\u7684\u7269\u54c1 ID")
+  (await page(detailPath("wow", 0))).visible.includes(
+    "\u65e0\u6548\u7684\u7269\u54c1 ID"
+  )
 )
 console.log("PASS pagination links, filtered detail, stale and missing states")
 
@@ -506,9 +641,9 @@ function filterOptions(html, field) {
 
 for (const [product, sample] of readySamples) {
   const runId = readyDetails.get(product)
-  const scope = "product=" + product + "&runId=" + runId
-  const listing = await page("/items?q=25&" + scope)
-  const detail = await page("/items/25?" + scope)
+  const scope = "runId=" + runId
+  const listing = await page(listPath(product) + "?q=25&" + scope)
+  const detail = await page(detailPath(product, 25) + "?" + scope)
   for (const [name, id, label, field] of labelFields) {
     const text = sample[name] ?? sample[id] ?? "未知"
     assert.ok(
@@ -540,9 +675,7 @@ for (const [product, sample] of readySamples) {
     }
   }
   const otherRun = runId === first.runId ? stale : first.runId
-  const staleList = await page(
-    "/items?q=25&product=" + product + "&runId=" + otherRun
-  )
+  const staleList = await page(listPath(product) + "?q=25&runId=" + otherRun)
   assert.equal(selectedProduct(staleList.html), undefined)
   assert.equal(
     filterOptions(staleList.html, "quality"),
@@ -557,7 +690,7 @@ for (const [product, sample] of readySamples) {
   console.log("PASS release label presentation and options", product)
 }
 
-const currentFilters = await page("/items?q=25" + pinned)
+const currentFilters = await page(listPath() + "?q=25" + pinned)
 const unknownValues = {}
 for (const field of ["quality", "classId"]) {
   const options = filterOptions(currentFilters.html, field)
@@ -567,7 +700,7 @@ for (const field of ["quality", "classId"]) {
   unknownValues[field] = String(id)
 }
 const unknownFilter = await page(
-  "/items?" + new URLSearchParams(unknownValues).toString() + pinned
+  listPath() + "?" + new URLSearchParams(unknownValues).toString() + pinned
 )
 for (const field of ["quality", "classId"]) {
   const unknown = unknownValues[field]
@@ -590,6 +723,42 @@ for (const field of ["quality", "classId"]) {
   }
 }
 console.log("PASS unknown label numeric fallback")
+
+// SSR verifies the accessible placeholder/canvas wrapper without running any
+// browser effects or fetching Blizzard/Wago image bytes in this HTTP smoke.
+function assertIconPresentation(result, item, product) {
+  assert.ok(
+    Object.hasOwn(item, "iconFileDataId"),
+    product + ": raw icon ID remains in API"
+  )
+  assert.doesNotMatch(
+    decodeHtml(result.visible),
+    /\u56fe\u6807 FileDataID/,
+    product + ": no numeric icon row"
+  )
+  const expectedState =
+    Number.isInteger(item.iconFileDataId) && item.iconFileDataId > 0
+      ? "loading"
+      : "unavailable"
+  const wrapper = [
+    ...result.html.matchAll(/<[^>]*\bdata-icon-state="([^"]+)"[^>]*>/g),
+  ].find(([tag]) => tag.includes('role="img"'))
+  assert.ok(wrapper, product + ": accessible icon wrapper")
+  assert.equal(
+    wrapper[1],
+    expectedState,
+    product + ": SSR icon or placeholder state"
+  )
+  const name = wrapper[0].match(/\baria-label="([^"]+)"/)?.[1]
+  assert.ok(name, product + ": accessible icon name")
+  const decoded = decodeHtml(name)
+  assert.ok(
+    decoded.endsWith("\u7684\u7269\u54c1\u56fe\u6807"),
+    product + ": icon label"
+  )
+  if (item.name !== null)
+    assert.equal(decoded, item.name + "\u7684\u7269\u54c1\u56fe\u6807")
+}
 
 function assertExtendedShape(details) {
   if (details === null) return
@@ -662,7 +831,8 @@ for (const [product, sample] of readySamples) {
       product + ": exact known build detail values"
     )
   }
-  const detail = await page("/items/25?product=" + product + "&runId=" + runId)
+  const detail = await page(detailPath(product, 25) + "?runId=" + runId)
+  assertIconPresentation(detail, sample, product)
   const visible = decodeHtml(detail.visible)
   if (details === null) {
     assert.ok(detail.html.includes('data-item-details="not-ready"'))
@@ -696,9 +866,7 @@ for (const [product, sample] of readySamples) {
       )
   }
   const oldRun = runId === first.runId ? stale : first.runId
-  const staleDetail = await page(
-    "/items/25?product=" + product + "&runId=" + oldRun
-  )
+  const staleDetail = await page(detailPath(product, 25) + "?runId=" + oldRun)
   assert.equal(
     selectedProduct(staleDetail.html),
     undefined,
@@ -708,16 +876,22 @@ for (const [product, sample] of readySamples) {
     !staleDetail.html.includes("data-item-details="),
     product + ": no cross-run details"
   )
+  assert.ok(
+    !staleDetail.html.includes("data-icon-state="),
+    product + ": no cross-run icon request"
+  )
   console.log(
     "PASS extended detail source values, missing/zero/negative and stale state",
     product
   )
 }
 
-for (const product of ["wow_classic_titan", "wow_anniversary"]) {
+for (const product of Object.keys(PRODUCTS)) {
   if (!publishedProducts.get(product)) continue
   const version = readyVersions.get(product)
-  const exactVersion = expectedId25[product][0] === version
+  const knownVersion = expectedId25[product][0] === version
+  const exactVersion =
+    knownVersion && ["wow_classic_titan", "wow_anniversary"].includes(product)
   if (exactVersion) {
     const sample = readySamples.get(product)
     assert.ok(sample?.details, product + ": known build ID25 available")
@@ -742,7 +916,7 @@ for (const product of ["wow_classic_titan", "wow_anniversary"]) {
   const listing = await api("/api/items?q=35&product=" + product)
   assertRelease(listing, product)
   assert.equal(listing.version, version)
-  if (exactVersion)
+  if (knownVersion)
     assert.equal(listing.items.length, 1, product + ": known build ID35")
   if (!listing.items.length) continue
   const detail = await api(
@@ -769,10 +943,9 @@ for (const product of ["wow_classic_titan", "wow_anniversary"]) {
       product + ": exact known build ID35 values"
     )
   }
-  const html = await page(
-    "/items/35?product=" + product + "&runId=" + listing.runId
-  )
+  const html = await page(detailPath(product, 35) + "?runId=" + listing.runId)
   assert.equal(selectedProduct(html.html), product)
+  assertIconPresentation(html, detail.item, product)
   if (details !== null) {
     const visible = decodeHtml(html.visible)
     for (const [label, value] of [
@@ -798,13 +971,16 @@ for (const product of ["wow_classic_titan", "wow_anniversary"]) {
       )
   } else assert.ok(html.html.includes('data-item-details="not-ready"'))
   await apiError(
-    "/api/items/35?product=" + product + pinned,
+    "/api/items/35?product=" +
+      product +
+      "&runId=" +
+      (product === "wow" ? stale : first.runId),
     409,
     "VERSION_CHANGED",
     "runId"
   )
   console.log(
-    "PASS new product ID35 list/detail isolation and source values",
+    "PASS all-product ID35 list/detail isolation and source values",
     product
   )
 }

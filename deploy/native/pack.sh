@@ -58,7 +58,7 @@ for _ in {1..30}; do
   sleep 1
 done
 if [[ "$ready" != true ]]; then cat "$stage/web-smoke.log" >&2; exit 1; fi
-curl -fsS http://127.0.0.1:3100/ >/dev/null
+curl -fsS --max-time 10 http://127.0.0.1:3100/retail >/dev/null
 printf 'Relocated release smoke: %s\n' "$response"
 (
   cd "$(dirname "$archive")"

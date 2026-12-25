@@ -1,4 +1,5 @@
 import { Search } from "lucide-react"
+import { productHref } from "@/lib/product-query"
 import { DEFAULT_PRODUCT, type Product } from "@workspace/database/products"
 import { Field, FieldGroup, FieldLabel } from "@workspace/ui/components/field"
 import {
@@ -24,10 +25,7 @@ export function ItemSearch({
   invalid?: boolean
 }) {
   return (
-    <form action="/items" method="get" role="search">
-      {product !== DEFAULT_PRODUCT && (
-        <input type="hidden" name="product" value={product} />
-      )}
+    <form action={productHref("/items", product)} method="get" role="search">
       {quality !== undefined && (
         <input type="hidden" name="quality" value={quality} />
       )}

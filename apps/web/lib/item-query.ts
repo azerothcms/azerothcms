@@ -1,9 +1,10 @@
+import { DEFAULT_LOCALE, type Product } from "@workspace/database/products"
 import {
-  DEFAULT_LOCALE,
-  DEFAULT_PRODUCT,
-  type Product,
-} from "@workspace/database/products"
-import { parseProduct } from "./product-query.ts"
+  detailPath,
+  parseProduct,
+  productPath,
+  type ProductRoutePath,
+} from "./product-query.ts"
 import { parseSearchQuery } from "./search-query.ts"
 
 type Params = Record<string, string | string[] | undefined>
@@ -73,9 +74,8 @@ export function parseItemList(params: Params) {
   }
 }
 
-function itemHref(path: string, input: ItemLink) {
+function itemHref(path: ProductRoutePath, input: ItemLink) {
   const params = new URLSearchParams()
-  if (input.product !== DEFAULT_PRODUCT) params.set("product", input.product)
   if (input.query) params.set("q", input.query)
   if (input.quality !== undefined) params.set("quality", String(input.quality))
   if (input.classId !== undefined) params.set("classId", String(input.classId))
@@ -85,7 +85,8 @@ function itemHref(path: string, input: ItemLink) {
     params.set("pageSize", String(input.pageSize))
   if (input.runId !== undefined) params.set("runId", input.runId)
   const search = params.toString()
-  return search ? path + "?" + search : path
+  const target = productPath(path, input.product)
+  return search ? target + "?" + search : target
 }
 
 export function itemListHref(input: ItemLink) {
@@ -93,5 +94,5 @@ export function itemListHref(input: ItemLink) {
 }
 
 export function itemDetailHref(id: number, input: ItemLink) {
-  return itemHref(`/items/${id}`, input)
+  return itemHref(detailPath(id), input)
 }

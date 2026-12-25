@@ -95,3 +95,7 @@ GET /api/items?q=25&page=1&pageSize=20
 ## v0.6 / v0.7 向后兼容字段
 
 物品列表与详情均追加可空 className、subclassName、qualityName 和 subclassId，原始数值仍保留。详情响应额外包含 details 对象或 null；没有详情侧表记录时返回 null，否则对象的每个字段可为 null。列表不携带详情和说明。details 包含 requiredLevel、stackable、maxCount、buyPrice、sellPrice、vendorStackCount、maxDurability、itemDelay、description。基础价格保留铜币数值，攻击间隔以毫秒为单位，说明为空字符串代表源数据未提供，null 代表未知。既有 HTTP 状态、runId 和过滤语义保持不变。
+
+## v0.9 规范网站 URL
+
+网站页面链接使用产品路径，如 /classic/items、/classic/items/25；现有 HTTP JSON API 仍使用 /api/items?product=wow_classic 与 /api/items/25?product=wow_classic 保持向后兼容。筛选、分页、runId、异常状态语义不变。

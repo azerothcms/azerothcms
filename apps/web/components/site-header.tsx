@@ -1,18 +1,16 @@
 "use client"
 
 import Link from "next/link"
-import { useSearchParams } from "next/navigation"
+import { usePathname } from "next/navigation"
 import { BookOpen } from "lucide-react"
 import { DEFAULT_PRODUCT, type Product } from "@workspace/database/products"
 import { buttonVariants } from "@workspace/ui/components/button"
 import { ThemeToggle } from "@/components/theme-toggle"
-import { parseProduct, productHref } from "@/lib/product-query"
+import { productFromPath, productHref } from "@/lib/product-query"
 
 export function SiteHeader() {
-  const params = useSearchParams()
-  const raw = params.getAll("product")
-  const input = parseProduct(raw.length > 1 ? raw : raw[0])
-  return <HeaderLinks product={input.valid ? input.product : DEFAULT_PRODUCT} />
+  const product = productFromPath(usePathname()) ?? DEFAULT_PRODUCT
+  return <HeaderLinks product={product} />
 }
 
 export function HeaderLinks({

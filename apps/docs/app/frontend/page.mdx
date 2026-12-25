@@ -128,3 +128,21 @@ Badge、Separator、Alert、Empty 及其依赖；复用已有 Button，保留公
 用户要求主站页脚显示项目当前版本。以仓库根 package.json 的 version 为单一发布版本来源，v0.8 正式里程碑设 0.8.0；页面构建时读取该值，避免硬编码展示或遗留旧版本号。游戏数据来源仍在数据目录和开发文档说明。
 
 六产品本机最终验收：Web/Docs 生产构建、完整六版 HTTP smoke、Chromium 1440px/390px 全部通过。新增两产品 ID25/35 真实值、连续检索、旧 run 清除与返回保留正确 run、版本切换不串数据；导航换行无横向溢出，首页/列表/详情/错误页脚均显示 AzerothCMS v0.8.0。原 Wago 目录来源说明保留。
+
+## v0.9 产品路径优化（开发计划）
+
+产品使用固定可读 URL slug：wow → retail、wow_classic → classic、wow_classic_era → era、wowf → forever、wow_classic_titan → titan、wow_anniversary → anniversary。统一 /retail、/classic 等产品首页，列表 /classic/items，详情 /classic/items/25；站点根 / 默认跳转 /retail。查询字符串仅保留 q、quality、classId、page、pageSize、runId 等真实筛选条件，站内不再生成 product 参数。slug 只映射白名单，未知 slug 返回明确404，已知未发布显示准备中，绝不回退正式服。
+
+保留旧的 /、/items、/items/25 及 product 查询参数的 URL 作为兼容入口，合法 product 永久重定向至规范路径并保留筛选/批次等参数，重复或非法 product 不静默回退。新路径以 slug 为唯一产品来源，不允许 query product 覆盖；相同冗余参数可清理跳转，冲突值明确拒绝。商品 API 现有 /api/items?product= 与 /api/items/25?product=、校验/状态码及数据契约保持不变。使用现有 Next App Router 的动态 segment 与共享页面逻辑，不引入路由依赖；Header、搜索表单 action、导航、分页、详情及返回链接共同使用规范链接工具，并在跨产品时保留 q、清除不兼容 runId/筛选。保留根首页、移动端换行和页脚项目版本，发布后无需数据库迁移。
+
+验收：测试六 slug 到 product 双向唯一映射、非法 slug/重复冲突参数、旧 URL 重定向及完整参数保留、新 URL 不生成 product 查询字段、查询参数编码、旧 API 兼容、同 ID 六版独立、过期 runId、搜索筛选和详情返回、主站公开健康、1440px与390px布局。v0.9 与当前 v0.8 的六产品数据合并一次生产发布。
+
+### 实际物品图标（用户需求补充）
+
+FileDataID 是图标资源编号，不等同于物品 ID。详情页面不再将其作为可见属性，而是渲染真实图标。六个正式版本验证 Wago CASC API 的精确 build + FileDataID 单次请求均为 HTTP200、application/octet-stream、CORS *、Cache-Control private,max-age=14400；实测 6 个样本为 BLP2 type1、encoding2 (DXT1/BC1)、alphaDepth 0 或 1、alphaEncoding 0、64x64，mip0 offset1172/size2048。不同版本同 FDID 可能内容不同，严格绑定当前 ready run 的 version 与资源编号，不能凭名称猜测或混用。
+
+仅在进入实际物品详情时由客户端浏览器直接请求公开资源（不得由本站代理、批量抓取、预加载全列表、写文件或共享缓存），不带凭据或 referrer，尊重源端 browser-private cache。Wago API 技术可达并非图像再分发许可，不在本站托管或复制素材；官方媒体 API 需授权且尚无精确历史版本映射，因此暂不替代。透明提示图标来源；若用户网络不可用、资源不存在、格式未验证、超限或解码失败，保留中性占位且不影响详情。
+
+原生 browser fetch/stream + Canvas RGBA 实现，不引入新依赖。验证数字 FDID、精确版本格式，固定 HTTPS origin；请求 8 秒以内，流式限制128KiB，尺寸最多256x256，检查 BLP2 头、mip范围和预期压缩长度，只解码已有实证的 BC1/DXT1 alpha 0/1 格式，拒绝其他编码，限制内存。切换版本/离开页面清理请求，不自动重复；合成样本验证解码/透明/裁剪和各种坏数据，实际浏览器少量六版图标验收。API 保留 iconFileDataId 字段供技术使用。
+
+真实验收：规范六路径的生产构建、完整HTTP smoke、旧URL 308 保留参数、冲突拒绝、未知slug404、六版桌面/390px搜索分页与返回均通过。实际 Chromium retail ID25 直接请求精确 build 12.1.7.71586、FDID135274，一次HTTP200/CORS*且无 Cookie/Referer，Canvas 64x64渲染 4056 不透明像素、272 色，三版模拟资源失败均显示可访问占位且详情不受影响。16 项路径及图标纯测试通过，页脚 v0.9.0。
