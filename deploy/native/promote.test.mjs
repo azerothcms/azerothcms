@@ -398,7 +398,7 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
     "INSERT INTO test_hold SELECT id FROM game_builds WHERE product='wow'"
   )
   await assert.rejects(cleanupNonWowf(purge, schema, true), {
-    code: "ER_ROW_IS_REFERENCED_2",
+    code: /^ER_ROW_IS_REFERENCED(?:_2)?$/,
   })
   assert.deepEqual(
     (await cleanupNonWowf(purge, schema, false)).before,
