@@ -1,0 +1,47 @@
+name: Publish approved main
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && vars.APPROVED_PUBLISH_ENABLED == 'true' && vars.DEPLOY_TRANSPORT == 'cnb' && vars.DEPLOY_MODE == 'prepare'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 125
+    environment: release-approval
+    concurrency:
+      group: azerothcms-production
+      cancel-in-progress: false
+    steps:
+      - name: Require successful push verification and current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci-deploy.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&status=success" --jq '.workflow_runs[0].id')
+          [[ "$runs" =~ ^[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$runs/jobs" --jq '.jobs[]|select(.name=="deploy_cnb")|.conclusion')" = success
+      - name: Request fixed systemd promotion
+        env:
+          HOST: ${{ secrets.PUBLISH_HOST }}
+          PORT: ${{ secrets.PUBLISH_PORT || '22' }}
+          KEY: ${{ secrets.PUBLISH_KEY }}
+          KNOWN: ${{ secrets.PUBLISH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $PORT =~ ^[0-9]{1,5}$ && $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf -- "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KNOWN" > "$d/hosts"
+          ssh -T -n -i "$d/key" -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/hosts" \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "azrequest@$HOST" "publish $GITHUB_SHA"
+          for url in https://db.lei.cool/api/health https://docs.lei.cool/; do
+            test "$(curl -fsS --retry 3 --max-time 15 -o /dev/null -w '%{http_code}' "$url")" = 200
+          done

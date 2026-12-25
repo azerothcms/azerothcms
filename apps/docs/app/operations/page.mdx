@@ -144,3 +144,74 @@ curl -fsS http://127.0.0.1:3001/ >/dev/null
 将 `deploy/native/Caddyfile` 的 docs.lei.cool 站点块合并到现有服务器 Caddyfile，不覆盖其他站点。域名 DNS 指向服务器、HTTPS 可用后，Caddy 将请求反代到回环端口 3001，始终禁止直接公开源代码或内部端口。合并配置后由管理员执行 `caddy validate --config /etc/caddy/Caddyfile`、`systemctl reload caddy`，从本地及公网 HTTPS 验证文档首页。
 
 服务通过 PartOf=azerothcms-web.service 和 After=azerothcms-web.service 随 Web 停止及重启，两个应用始终使用同一 current 符号链接。激活脚本透过只读 systemctl is-enabled 判断 Docs 是否启用；若已启用，Web /api/health 返回正常且 Docs 根路径完整返回 HTTP 200 才认为新 release 健康。一方失败时恢复旧 current，原 Web restart 同时带动 Docs 重启，恢复后再次验证两者。尚未启用 Docs 的旧服务器保持原有 Web-only 健康检查，不新增 sudo 权限，也不自动启用文档服务。首个部署失败且无旧 release 时停止 Web（Docs 随之停止），不保留无效 current。
+
+## GitHub 审批发布（需一次性安装，默认关闭）
+
+保持 CNB 自动 prepare。管理员一次安装可信控制器和仅允许固定 systemd 服务的独立请求账号。日常在 Actions 选择 Publish approved main，核对 main 提交和六产品清单，经独立 release-approval 环境审核后，专用密钥仅提交完整 SHA。服务器复查镜像 main、预构建标记、迁移树和本机固定的 SQL 摘要。所有生产凭据留在服务器。CI 不传 SQL、脚本、环境变量或备份。
+
+全程独占发布锁。先备份并验证压缩与摘要。仅允许已审批的 0000–0002 原库增量到 0003 或已完成的 0003，不接受空库、历史偏差和其他迁移。MySQL DDL 分步提交，中断后检查实际结构并按备份恢复，禁止自动清库。迁移完成仍保留旧列和旧应用兼容性。新代码须能读旧批次。同步账号按产品锁定精确版本，旧版同版本但缺少新字典的批次复制为候选，重建五个字典与详情。候选仅在当前会话临时表可见，全部校验成功后事务切换六个指针。应用失败回切并复查两站，已提交数据和增量迁移独立保留。断电、提交结果不明时先核对 current 和 game_releases。
+
+### 一次性安装（管理员审核后在 Debian 执行）
+
+要求已有可用的原生 Web、Docs、azdeploy 和 root 管理的 deploy/deploy-cnb。Node 26.15.1、pnpm 11.25.0、MySQL 8.4 与 git、sudo、curl、gzip、flock 均须可用。确认 Wago、CNB 和两站 HTTPS 可访问，核算备份、数据库新增批次和临时文件空间。请先在隔离恢复副本演练。不向生产提供开发机的 SQL、口令或私钥。
+
+一次性安装只从 root 私有目录中已审核、固定 SHA 的 bootstrap-publisher.sh 启动。以下命令在服务器 root 终端执行。先从可信审查记录取得完整 SHA 与该文件的 SHA256（以 Git 中的 LF 字节为准），不要将下载地址本身当成校验值。预装 acl、procps、openssl、sudo，核对 /etc/azerothcms 已由 root 管理且非组写，mysql-public.pem 是受信的本机 MySQL 公钥。旧凭据必须限制为 root 或原服务专用组可读。
+
+```bash
+set -euo pipefail
+umask 077
+read -rp 'Reviewed full SHA: ' REVIEWED_SHA
+read -rp 'Reviewed bootstrap SHA256: ' BOOT_HASH
+[[ $REVIEWED_SHA =~ ^[0-9a-f]{40}$ && $BOOT_HASH =~ ^[0-9a-f]{64}$ ]]
+dir=$(mktemp -d /root/azbootstrap.XXXXXXXX)
+cd "$dir"
+git init --bare review.git
+git --git-dir=review.git -c fetch.fsckObjects=true fetch --no-tags https://cnb.cool/lei/azerothcms.git refs/heads/main
+git --git-dir=review.git merge-base --is-ancestor "$REVIEWED_SHA" FETCH_HEAD
+git --git-dir=review.git show "$REVIEWED_SHA:deploy/native/bootstrap-publisher.sh" > bootstrap-publisher.sh
+printf '%s  bootstrap-publisher.sh\n' "$BOOT_HASH" | sha256sum -c -
+bash "$dir/bootstrap-publisher.sh" "$REVIEWED_SHA"
+```
+
+入口创建独立无登录构建账号 azseal，由该账号从 CNB 固定提交归档，禁用安装脚本，用冻结 lockfile 和复制模式安装同步依赖。root 不执行 npm/pnpm 生命周期脚本。封存到 /opt/azerothcms-publisher 后自动与 root 私有 review.git 中的提交逐一比对发布脚本、同步与数据库源文件和 SQL。再核对输出的文件摘要与审核提交，确认完整 SHA 才安装 systemd、sudoers 与专用账号。首次安装要求 azseal、azpublisher、azupgrade、azrequest 均未存在。备份目录、Node 与控制器路径不得由部署用户写入。服务用户只获配置目录遍历和公钥读取权限。若安装中断，先检查局部结果，勿重复创建用户。
+
+入口自动运行封存目录的 configure-publisher.sh 创建三个锁定账号，写入独立随机口令及精确权限，按 publisher-grants.sql 授权完成后才解锁。三个目标文件和账号均不得已存在。仅在服务器终端交互输入 MySQL root 口令，失败后按保留的私有文件检查状态，禁止盲目重跑。MySQL 用户均限 127.0.0.1 和 azerothcms 库。仅授予下列权限，账户名与配置一致。不要让 CI 接触数据库凭据。
+
+- `backup.cnf` 位于 /etc/azerothcms，root:root 0600。MySQL [client] 使用本机 host、user、password，备份用户只需库内 SELECT。当前备份只覆盖 InnoDB 应用表与迁移记录，假定无触发器、存储程序和事件。备份放在 /var/backups/azerothcms，独立安排加密异地留存、空间告警和恢复演练。
+- `upgrade.env` 与 `publisher.env` 位于同目录，分别 root:azupgrade 和 root:azpublisher 0640。仅包含 DATABASE_URL 和 DATABASE_SERVER_PUBLIC_KEY_FILE，使用固定服务器公钥。升级用户需 SELECT、REFERENCES 和受限 CREATE、ALTER、INSERT，供两张新增字典表、game_item_details 和 __drizzle_migrations 使用。迁移执行器只读取封存目录的 SQL。MySQL DDL 失败产生部分结构时停止并人工恢复。
+- 发布用户需指定应用表 SELECT 和库内 CREATE TEMPORARY TABLES，game_builds、sync_runs、game_releases 的 INSERT、UPDATE，game_items 和 game_item_locales 的 INSERT，五个字典表和 game_item_details 的 INSERT、DELETE。无迁移权限。系统账号之间禁止共享组和凭据。
+
+### 仅一次的 SSH 授权
+
+用户在自己的受信终端生成独立发布密钥。以下在 Git Bash 执行，禁止覆盖已有文件。只展示公钥。用户在 GitHub release-approval 环境的 Secrets 界面自行安全录入私钥 PUBLISH_KEY。不要把私钥发到聊天、服务器、项目目录或日志。
+
+```bash
+( set -e; umask 077; key="$HOME/.ssh/azerothcms-publish"; mkdir -p "$HOME/.ssh"; test ! -e "$key"; test ! -e "$key.pub"; ssh-keygen -q -t ed25519 -N '' -C azerothcms-publish -f "$key"; cat "$key.pub" )
+```
+
+服务器 root 终端执行以下命令，填入旧 CI 公钥的已核对 SHA256 指纹和新发布公钥。适用于 azdeploy 自有的默认 authorized_keys，原行必须已有 restrict 和 /usr/local/libexec 下的强制命令。只改指定行并保留其他选项。若使用系统级 AuthorizedKeysFile 或不同格式，停止并由管理员在真实位置只修改该指纹对应行，禁止整文件覆盖。
+
+```bash
+set -euo pipefail
+keys=/var/lib/azrequest/.ssh/authorized_keys
+test ! -e "$keys" && test ! -L "$keys" || exit 1
+read -rp 'Existing prepare key SHA256 fingerprint: ' OLD_FP
+read -rp 'New publication PUBLIC key: ' PUB
+[[ $PUB =~ ^ssh-ed25519[[:space:]]([A-Za-z0-9+/=]+)([[:space:]].*)?$ ]]
+pub="ssh-ed25519 ${BASH_REMATCH[1]}"
+new_fp=$(printf '%s\n' "$pub" | ssh-keygen -lf - | awk '{print $2}')
+[[ $new_fp == SHA256:* && $new_fp != "$OLD_FP" ]] || exit 1
+cd /opt/azerothcms-publisher/deploy/native
+runuser -u azdeploy -- env -i PATH=/usr/bin:/bin /opt/nvm/versions/node/v26.15.1/bin/node "$PWD/restrict-key.mjs" "$OLD_FP"
+( set -C; umask 022; printf 'restrict,command="/usr/local/libexec/azerothcms-publish" %s\n' "$pub" > "$keys" )
+chmod 0644 "$keys"
+```
+
+现有 azdeploy CI 公钥只保留 `restrict,command="/usr/local/libexec/azerothcms-prepare"` 前缀，撤销其旧入口。独立发布公钥写入 root 管理的 /var/lib/azrequest/.ssh/authorized_keys（0644），前缀 `restrict,command="/usr/local/libexec/azerothcms-publish"`。两把密钥不可共用。禁用 azrequest 的密码登录和其他入口。仅允许启动指定的 systemd 模板，服务再次验证 40 位小写 SHA。原手动部署和同步工具不遵守新锁，发布期间禁用其他写入。azdeploy 仍持有部署目录写权限及 Web 服务受限重启权限，必须保护 main、依赖和服务器构建账号。
+
+### 日常审批和恢复
+
+1. 在 GitHub 创建 `release-approval` 环境，限制 main，单人仓库将自己设为 Required reviewer，关闭 Prevent self-review，保留手动审批。多人仓库建议独立审批并禁止自批。该环境提供 PUBLISH_HOST、PUBLISH_PORT（默认 22）、PUBLISH_KEY、PUBLISH_KNOWN_HOSTS。仓库保留 DEPLOY_TRANSPORT=cnb、DEPLOY_ENABLED=true、DEPLOY_MODE=prepare。仅在安装、审批规则与隔离演练通过且获授权后设置仓库变量 APPROVED_PUBLISH_ENABLED=true。不要将审批密钥放入普通仓库 secrets。
+2. 更新数据时修改 `deploy/native/products.txt`，每行产品、四段精确版本、预期旧 run ID 以冒号分隔，首次发布填 0。同步只接受六个不同产品。已在目标版本且新字典和详情完整时跳过，变更版本需匹配旧指针。测试基线独立于生产清单。代码更新可沿用清单。
+3. main 推送验证和 CNB 预构建成功后，选择 **Actions → Publish approved main → Run workflow → main**，审核提交和产品清单，批准 release-approval。无 SCP、无逐版 root 命令。服务器独立从 CNB 拉取 main，读取该 SHA 的产品清单，核对准备标记和固定迁移树。新迁移和同步协议变化必须另行审核、更新服务器可信工具。当前只允许 v0.7、v0.9 或相同目标迁移树作为起点。
+4. 同步工具持锁准备六产品并等待控制器确认。激活前复核 CNB main 与原指针，两站本地和公网健康通过后才发 COMMIT。事务内和提交后核对六产品精确版本、详情数量、绑定与伤害字段，正式和无限的直接伤害数组必须为空，另四版保留五对数值。数据校验失败不切换应用。切换后、提交前失败会尝试恢复原应用，未确认不会发布数据。提交后异常仅回切代码，需核对旧 run ID 再单独恢复指针。GitHub 最终公网复查失败或 SSH 中断不代表服务器停止，先看 `journalctl -u azerothcms-publish@完整SHA.service`、current、game_releases、迁移历史和两站，再决定是否重试。不要自动整库覆盖。

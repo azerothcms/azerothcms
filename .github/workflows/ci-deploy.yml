@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.15.1'
+          node-version: "26.15.1"
           package-manager-cache: false
       - run: npm install -g pnpm@11.25.0
       - run: pnpm install --frozen-lockfile --config.enable-global-virtual-store=false
@@ -36,11 +36,29 @@ jobs:
           CREATE DATABASE azerothcms_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
           CREATE USER 'azci'@'127.0.0.1' IDENTIFIED BY 'azci_test_only';
           GRANT ALL PRIVILEGES ON azerothcms_ci.* TO 'azci'@'127.0.0.1';
+          CREATE DATABASE azerothcms_publish_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
           SQL
           sudo install -m 0644 /var/lib/mysql/public_key.pem "$RUNNER_TEMP/mysql-public.pem"
           openssl pkey -pubin -in "$RUNNER_TEMP/mysql-public.pem" -noout
           printf 'DATABASE_SERVER_PUBLIC_KEY_FILE=%s\n' "$RUNNER_TEMP/mysql-public.pem" >> "$GITHUB_ENV"
       - run: pnpm --filter @workspace/database migrate
+      - name: Exercise publication against disposable MySQL with fixture downloads
+        env:
+          DATABASE_URL: mysql://root:root@127.0.0.1:3306/azerothcms_publish_test
+        run: |
+          node --test deploy/native/promote.test.mjs
+          bash -n deploy/native/promote.sh
+          bash -n deploy/native/ssh-prepare.sh
+          bash -n deploy/native/ssh-publish.sh
+          bash -n deploy/native/install-publisher.sh
+          bash -n deploy/native/configure-publisher.sh
+          bash -n deploy/native/bootstrap-publisher.sh
+          node --test deploy/native/restrict-key.test.mjs
+          sudo visudo -cf deploy/native/publisher.sudoers
+          test "$(git rev-parse HEAD:packages/database/migrations)" = dcf2aba68afc31d48dcacf76643ce97dea42cd90
+          if SSH_ORIGINAL_COMMAND="publish $GITHUB_SHA extra" bash deploy/native/ssh-publish.sh; then exit 1; fi
+          if bash deploy/native/promote.sh bad; then exit 1; fi
+          if SSH_ORIGINAL_COMMAND="pull-receive $GITHUB_SHA" bash deploy/native/ssh-prepare.sh; then exit 1; fi
       - run: pnpm --filter web lint
       - run: pnpm --filter @workspace/database test
       - run: pnpm --filter @workspace/sync test

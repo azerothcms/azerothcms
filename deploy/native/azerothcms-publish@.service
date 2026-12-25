@@ -1,0 +1,12 @@
+[Unit]
+Description=Publish reviewed AzerothCMS release %i
+After=network-online.target mysql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/azerothcms-promote %i
+TimeoutStartSec=115min
+TimeoutStopSec=180s
+KillMode=mixed
+PrivateTmp=true
+UMask=0077
