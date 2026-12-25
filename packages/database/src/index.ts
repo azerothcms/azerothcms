@@ -32,3 +32,8 @@ export function openDatabase(url = process.env.DATABASE_URL) {
   return { db: drizzle(pool), pool }
 }
 export { findPublishedItem } from "./items.ts"
+export type {
+  PoolConnection,
+  ResultSetHeader,
+  RowDataPacket,
+} from "mysql2/promise"

@@ -1,0 +1,107 @@
+import { createReadStream, createWriteStream } from "node:fs"
+import { mkdtemp, rm, rmdir } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { pipeline } from "node:stream/promises"
+import { setTimeout as wait } from "node:timers/promises"
+
+const origin = "https://wago.tools"
+export type Table = "Item" | "ItemSparse"
+
+export function versionOf(value: unknown) {
+  if (
+    typeof value !== "string" ||
+    !/^\d+\.\d+\.\d+\.\d+$/.test(value) ||
+    value.length > 64
+  )
+    throw new Error("Invalid Wago build")
+  return value
+}
+
+async function request<T>(
+  path: string,
+  consume: (response: Response) => Promise<T>
+) {
+  for (let attempt = 0; ; attempt++) {
+    let delay = 1000 * 2 ** attempt
+    try {
+      const response = await fetch(origin + path, {
+        signal: AbortSignal.timeout(
+          path.startsWith("/db2/") ? 900_000 : 30_000
+        ),
+      })
+      if (response.status === 200) return await consume(response)
+      await response.body?.cancel()
+      if (response.status === 429 || response.status >= 500) {
+        const retry = response.headers.get("retry-after")
+        if (retry)
+          delay = Math.max(
+            delay,
+            /^\d+$/.test(retry)
+              ? Number(retry) * 1000
+              : Date.parse(retry) - Date.now()
+          )
+        if (attempt < 2 && delay <= 60_000) {
+          await wait(delay)
+          continue
+        }
+      }
+      throw new Error(`Wago HTTP ${response.status}: ${path}`)
+    } catch (error) {
+      if (
+        attempt >= 2 ||
+        !(
+          error instanceof TypeError ||
+          (error instanceof Error &&
+            ["AbortError", "TimeoutError"].includes(error.name))
+        )
+      )
+        throw error
+      await wait(delay)
+    }
+  }
+}
+
+export async function latest() {
+  return request("/api/builds/wow/latest", async (response) => {
+    const build = await response.json()
+    if (build.product !== "wow") throw new Error("Unexpected Wago product")
+    return versionOf(build.version)
+  })
+}
+
+export async function* download(table: Table, version: string) {
+  const dir = await mkdtemp(join(tmpdir(), "azerothcms-"))
+  const path = join(dir, table + ".csv")
+  const route = `/db2/${table}/csv?build=${versionOf(version)}&locale=zhCN`
+  try {
+    console.log("Downloading", origin + route)
+    await request(route, async (response) => {
+      if (
+        !response.body ||
+        !response.headers.get("content-type")?.startsWith("text/csv")
+      )
+        throw new Error("Expected Wago CSV")
+      const reader = response.body.getReader()
+      await pipeline(async function* () {
+        try {
+          let bytes = 0
+          while (true) {
+            const { done, value: chunk } = await reader.read()
+            if (done) break
+            bytes += chunk.length
+            if (bytes > 512 * 1024 * 1024)
+              throw new Error("CSV exceeds 512 MiB limit")
+            yield chunk
+          }
+        } finally {
+          await reader.cancel()
+        }
+      }, createWriteStream(path))
+    })
+    yield* createReadStream(path)
+  } finally {
+    await rm(path, { force: true })
+    await rmdir(dir)
+  }
+}

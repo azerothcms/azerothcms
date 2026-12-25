@@ -8,6 +8,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./env": "./scripts/env.ts",
     "./schema": "./src/schema.ts"
   },
   "scripts": {

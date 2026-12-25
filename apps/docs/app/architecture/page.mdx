@@ -15,8 +15,8 @@ pnpm 通过 `pnpm-workspace.yaml` 发现 `apps/*` 与 `packages/*`。根脚本�
 
 主站负责展示，后台同步负责获取和校验。浏览物品时只访问已发布的数据，Wago 暂时不可用时仍可阅读上一版。
 
-1. 计划中的 `apps/sync` 读取 Wago 版本、下载选定表、解析 CSV，记录批次及失败原因。后续将以一次性命令验证重复运行。
-2. `packages/database` 已使用 Drizzle ORM、Drizzle Kit 和 mysql2 封装 MySQL 表结构、迁移与物品查询。主站与同步程序后续按需引入该包。
+1. `apps/sync` 读取 Wago 版本、下载选定表、解析 CSV，记录批次及失败原因。当前按命令触发，尚未启用定时任务。
+2. `packages/database` 已使用 Drizzle ORM、Drizzle Kit 和 mysql2 封装 MySQL 表结构、迁移与物品查询。同步程序已复用数据库连接与发布查询，主站尚未接入。
 3. `apps/web` 的服务端页面和接口共享查询函数。页面直接调用查询函数，浏览器的动态搜索走站内接口。浏览器只接收展示所需字段。
 
 ## 实施顺序与完成条件
