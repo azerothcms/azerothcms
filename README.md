@@ -36,7 +36,7 @@ Clarify emoji placement and show a bilingual body so contributors can follow the
 
 ## 共享 UI
 
-在仓库根目录执行 `pnpm dlx shadcn@latest add button -c apps/web` 可添加按钮组件。当前项目已有该组件，直接从共享包导入即可。
+所有界面遵循 [shadcn/ui 开发规范](apps/docs/app/frontend/page.mdx)。优先复用共享组件与官方 Blocks，添加前先预览文件差异。已有按钮直接从共享包导入。
 
 ```tsx
 import { Button } from "@workspace/ui/components/button"

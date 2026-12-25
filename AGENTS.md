@@ -8,6 +8,15 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## shadcn/ui 开发规范
+
+适用于主站、文档站与共享 UI。修改界面前阅读 `apps/docs/app/frontend/page.mdx`，核对 `apps/web/components.json`、`packages/ui/components.json` 和当前已安装组件。
+
+1. 必须优先复用 `@workspace/ui`。缺少控件先查 shadcn/ui 官方 Components，页面或完整功能区先查官方 Blocks。优先使用匹配的 Block 或组合现有组件，禁止重复手写已有控件。
+2. 从仓库根目录以 `-c apps/web` 预览主站安装，先执行 `add ... --dry-run`，再检查差异、依赖和目标路径。保护已有定制和路由，禁止盲目覆盖。共享组件放在 `packages/ui`，业务组合留在使用它的应用。
+3. 遵守 Base UI、base-nova、Lucide 和语义化主题变量的项目配置。按官方组件结构与可访问性要求使用 API，优先使用已有 variant、size 和组合方式。
+4. 仅当官方组件、Blocks 及其组合均无法满足需求时，才可补充最小自定义实现。评审时说明查过的候选、缺口及验证结果。
+
 ## 开发文档
 
 在 `apps/docs` 中使用 `.mdx` 编写开发文档正文。首页为 `apps/docs/app/page.mdx`，布局和共享组件使用 TSX。

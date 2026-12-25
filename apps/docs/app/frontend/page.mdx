@@ -4,6 +4,40 @@ export const metadata = { title: "页面与组件" }
 
 > **主站设计**　当前只有示例首页和主题切换。以下路由、物品组件及交互属于首版开发范围。
 
+## shadcn/ui 开发规范
+
+> **现行规范**　主站、文档站和共享 UI 都必须遵守。新功能与改造现有界面时，先检查可复用的组件和 Blocks。
+
+### 选型顺序
+
+1. 在 `packages/ui/src/components` 和目标应用中查找已安装的组件和业务组合。有合适实现就直接复用。
+2. 单个控件先查官方 [Components](https://ui.shadcn.com/docs/components)，整页、侧栏、登录表单等功能区先查官方 [Blocks](https://ui.shadcn.com/blocks)。有匹配的 Block 时沿用其结构，替换示例内容、路由与数据。
+3. 没有合适的 Block 时，组合官方组件。优先使用已有的 `variant` 和 `size`。禁止为已有按钮、输入框、弹层或菜单另写一套等价实现。
+4. 只有组合仍缺少必要能力时，才补充最小的业务实现。评审时记录候选名称、具体缺口和测试结果。例如物品提示框需要自定义属性排版，仍应复用现成浮层的定位、焦点和关闭行为。
+
+### 安装与更新
+
+先核对 `apps/web/components.json` 与 `packages/ui/components.json`。当前配置为 Base UI、`base-nova`、Tailwind CSS 4、Lucide。以下是仓库根目录的主站示例，预览命令不会写入组件文件。
+
+```bash
+pnpm dlx shadcn@latest info -c apps/web --json
+pnpm dlx shadcn@latest search @shadcn -q sidebar -c apps/web
+pnpm dlx shadcn@latest add input -c apps/web --dry-run
+pnpm dlx shadcn@latest add login-01 -c apps/web --dry-run
+```
+
+根据 [Monorepo 指南](https://ui.shadcn.com/docs/monorepo) 和 [CLI 文档](https://ui.shadcn.com/docs/cli)检查生成路径、已有文件、依赖和全局样式。确认需要后，仅对选中的条目去掉 `--dry-run` 执行安装。遇到冲突逐文件比较，保留业务修改。不要批量覆盖页面、根布局或共享组件。
+
+主站通过 `@workspace/ui/components/*` 导入基础组件。Block 中的业务表单和页面留在主站。文档站直接复用共享包；只为文档站补充基础组件时，使用 `-c packages/ui` 预览目标位置，避免生成主站路由。
+
+### 组件使用与评审
+
+- **基础库**　以本地组件导出和官方 Base UI 示例为准。需要委托触发器时使用支持的 `render` 属性，避免照搬 Radix 的 `asChild` 或嵌套两个按钮。
+- **主题与布局**　用 `bg-background`、`text-muted-foreground` 等语义变量。品质色集中定义语义变量。组件的 `className` 主要处理布局，使用 `flex` 或 `grid` 配合 `gap-*`，条件类用 `cn()` 合并。按钮图标用 `data-icon="inline-start"` 或 `inline-end` 标记位置。
+- **搜索与筛选**　表单用 `FieldGroup`、`Field` 和关联标签。组合输入使用 `InputGroup`、`InputGroupInput` 和 `InputGroupAddon`。校验失败时在字段标注 `data-invalid`，控件标注 `aria-invalid` 并关联错误提示。
+- **结果与反馈**　优先选用 `Table`、`Pagination`、`Skeleton`、`Empty` 和 `Alert`。简短说明使用 `Tooltip`，可交互内容使用 `Popover` 或 `Dialog`。弹窗、侧滑面板和抽屉保留对应标题，纯图标按钮提供可访问名称。
+- **交付检查**　确认导入路径、官方组合结构和主题变量，测试键盘焦点、Escape 关闭、触屏与窄屏。改动共享组件时同时验证主站和文档站。上列组件是选型示例，安装情况以 CLI 输出为准。
+
 ## 从搜索到详情
 
 1. 首页 `/` 提供带文字标签的搜索框，允许输入物品 ID 或名称。回车提交，与点击搜索按钮行为一致。

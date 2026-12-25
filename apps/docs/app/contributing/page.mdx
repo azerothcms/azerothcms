@@ -6,7 +6,8 @@ export const metadata = { title: "协作与提交" }
 
 1. 运行 `git status --short`，区分已有暂存内容、未暂存修改和本次要编辑的文件。新分支使用能说明任务的短名称，例如 `docs/item-import`。
 2. 阅读根目录及目标应用的 `AGENTS.md`。涉及 Next.js 时先查对应应用下 `node_modules/next/dist/docs/` 的本地指南，例如 `app/guides/mdx.md`。
-3. 按[测试与验收](/testing)选择检查范围。提交前分别查看 `git diff` 和 `git diff --cached`。只暂存本次变更，检查新文件与锁文件。
+3. 涉及 UI 时先按 [shadcn/ui 开发规范](/frontend) 检查共享组件、官方组件及 Blocks。评审说明列出复用的组件或 Block、差异和交互验证结果。自定义部分需说明现有组合无法满足的需求。
+4. 按[测试与验收](/testing)选择检查范围。提交前分别查看 `git diff` 和 `git diff --cached`。只暂存本次变更，检查新文件与锁文件。
 
 ## 编写 MDX
 
