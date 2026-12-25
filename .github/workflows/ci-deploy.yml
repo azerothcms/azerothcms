@@ -1,0 +1,83 @@
+name: Verify and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: mysql://azci:azci_test_only@127.0.0.1:3306/azerothcms_ci
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - run: npm install -g pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      # Native MySQL on the ephemeral GitHub runner (8.0 compatibility regression).
+      # Production and local acceptance use MySQL 8.4 LTS.
+      - name: Start isolated CI database
+        run: |
+          sudo systemctl start mysql.service
+          mysql --version
+          MYSQL_PWD=root mysql -uroot -h127.0.0.1 <<'SQL'
+          CREATE DATABASE azerothcms_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+          CREATE USER 'azci'@'127.0.0.1' IDENTIFIED BY 'azci_test_only';
+          GRANT ALL PRIVILEGES ON azerothcms_ci.* TO 'azci'@'127.0.0.1';
+          SQL
+      - run: pnpm --filter @workspace/database migrate
+      - run: pnpm --filter web lint
+      - run: pnpm --filter @workspace/database test
+      - run: pnpm --filter @workspace/sync test
+      - run: pnpm --filter web test:search
+      - run: pnpm --filter web build
+      - run: pnpm --filter docs build
+      - run: pnpm typecheck
+      - run: bash -n deploy/native/deploy.sh && bash -n deploy/native/ssh-deploy.sh
+
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    concurrency:
+      group: azerothcms-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+    steps:
+      - name: Deploy exact main commit via restricted SSH
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$DEPLOY_PORT" =~ ^[0-9]+$ && "$DEPLOY_PORT" -ge 1 && "$DEPLOY_PORT" -le 65535 ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ -n "$SSH_KEY" && -n "$SSH_KNOWN_HOSTS" ]]
+          umask 077
+          credentials=$(mktemp -d)
+          trap 'rm -rf -- "$credentials"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$credentials/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$credentials/known_hosts"
+          ssh -i "$credentials/key" -p "$DEPLOY_PORT" \
+            -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$credentials/known_hosts" \
+            "azdeploy@$DEPLOY_HOST" "$GITHUB_SHA"
+      - name: Verify public HTTPS health
+        run: curl --fail --silent --show-error --retry 3 --max-time 15 https://db.lei.cool/api/health

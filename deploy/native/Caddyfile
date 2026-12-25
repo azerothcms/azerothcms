@@ -1,0 +1,5 @@
+# Merge only this site into /etc/caddy/Caddyfile; do not overwrite other sites.
+db.lei.cool {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:3000
+}

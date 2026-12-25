@@ -59,3 +59,22 @@ db.lei.cool {
   reverse_proxy 127.0.0.1:3000
 }
 ```
+
+
+### 仓库内原生发布文件
+
+部署根目录按用户要求使用 /www/azerothcms；该路径不是 Caddy 静态站点根：
+
+- deploy/native/deploy.sh：只允许 azdeploy 用户运行，使用 GitHub main 的准确 SHA，准备独立 release，Web/Docs 构建通过才切换 current，健康检查失败恢复原有指针。首次可使用 prepare 先构建，再迁移和导入数据库，最后 deploy 激活；rollback 仅允许已准备的版本。迁移目录变更需要管理员先备份、迁移并为该 SHA 创建审批标记，不自动执行破坏性迁移。
+- deploy/native/azerothcms-web.service、Caddyfile、azerothcms.sudoers：固定 Node 路径及回环端口，Web 服务以 azweb 身份运行；sudo 仅允许 azdeploy 启停这一项服务。
+- deploy/native/ssh-deploy.sh 为生产 SSH 公钥的受限命令，只接受完整 Git SHA，不接受任意 shell 命令。以 root 安装两个脚本到 /usr/local/libexec 并保持 root 所有权，authorized_keys 中启用 restrict 和 command。
+- .github/workflows/ci-deploy.yml：每次 main 推送、PR 进行验证；GitHub Ubuntu runner 使用官方预装的临时原生 MySQL 8.0 作兼容性回归，不使用 Docker。生产 MySQL 8.4 LTS 对应本地通过的验收。部署任务只有仓库变量 DEPLOY_ENABLED=true、main、测试全通过且 production 环境可用时才会运行。DEPLOY_HOST/DEPLOY_PORT 为变量，DEPLOY_SSH_KEY/DEPLOY_KNOWN_HOSTS 为 Secrets；服务器主机公钥必须独立核对，不能关闭 SSH 校验。
+- 目前服务器已核实 2 GiB Swap、Caddy 已安装、从 Gitee 官方镜像同步的 NVM 0.42.0 Git 提交与上游一致，Node.js 26.15.1 和 pnpm 11.25.0 已成功安装。MySQL 与网站服务仍在首次配置过程中，尚未上线。
+
+### 权限与启用顺序
+
+1. 管理员创建 azweb（无交互 shell）与 azdeploy（专用 SSH 用户）账号；让 azdeploy 可写 /www/azerothcms、releases 与仓库缓存，azweb 仅可读取构建产物。目录使用 azweb 组和 setgid；禁止赋予 azdeploy 任意 sudo。
+2. 在 /etc/azerothcms/web.env 写入仅允许 SELECT 的 DATABASE_URL，由 root 以 0600 保存并经 systemd EnvironmentFile 注入。同步和迁移分别用单独的写入账号和迁移账号，凭据不进入仓库与日志。
+3. 管理员安装 root 所有的 service/脚本和 sudoers 文件，先用 visudo -cf 检查，systemctl daemon-reload。首次 prepare 目标 SHA 后从该目录完成数据库迁移及游戏数据导入，按各产品 status 的真实 ready ID 发布，最后 deploy 相同 SHA。默认网站健康检查要求正式服已发布。
+4. 合并 Caddy 站点配置、先验证再 reload，并从公网检查 HTTPS。独立确认 SSH host key、创建专用密钥并设置 GitHub production Secrets，只有首次部署完成后才开启 DEPLOY_ENABLED。
+5. 服务器 release 不自动删除。保留当前和上一个已验证版本，定期人工检查磁盘与备份后只清理由自己确认不再需要的旧 SHA 目录。

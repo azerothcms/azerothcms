@@ -1,0 +1,2 @@
+# Validate with visudo -cf before installing as /etc/sudoers.d/azerothcms.
+azdeploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart azerothcms-web.service, /usr/bin/systemctl stop azerothcms-web.service
