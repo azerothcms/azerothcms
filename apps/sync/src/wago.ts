@@ -82,6 +82,16 @@ async function request<T>(
   }
 }
 
+export function compareBuilds(leftVersion: string, rightVersion: string) {
+  const left = versionOf(leftVersion).split(".").map(BigInt)
+  const right = versionOf(rightVersion).split(".").map(BigInt)
+  for (let i = 0; i < 4; i++) {
+    if (left[i]! < right[i]!) return -1
+    if (left[i]! > right[i]!) return 1
+  }
+  return 0
+}
+
 export async function listBuilds(product: Product = DEFAULT_PRODUCT) {
   if (!isProduct(product)) throw new Error("Invalid Wago product")
   return request("/api/builds", async (response) => {
@@ -98,19 +108,16 @@ export async function listBuilds(product: Product = DEFAULT_PRODUCT) {
         throw new Error("Conflicting Wago build metadata")
       versions.set(version, { version, isBgdl: row.is_bgdl })
     }
-    return [...versions.values()].sort((a, b) => {
-      const left = a.version.split(".").map(BigInt),
-        right = b.version.split(".").map(BigInt)
-      for (let i = 0; i < 4; i++) {
-        if (left[i]! < right[i]!) return 1
-        if (left[i]! > right[i]!) return -1
-      }
-      return 0
-    })
+    return [...versions.values()].sort((a, b) =>
+      compareBuilds(b.version, a.version)
+    )
   })
 }
 
-export async function latest(product: Product = DEFAULT_PRODUCT) {
+export async function latest(
+  product: Product = DEFAULT_PRODUCT,
+  catalog?: Awaited<ReturnType<typeof listBuilds>>
+) {
   if (!isProduct(product)) throw new Error("Invalid Wago product")
   const version = await request(
     `/api/builds/${product}/latest`,
@@ -121,6 +128,13 @@ export async function latest(product: Product = DEFAULT_PRODUCT) {
     }
   )
   // The latest endpoint must agree with the product-keyed build catalog too.
+  if (catalog) {
+    if (!catalog.some((row) => row.version === version))
+      throw new Error(
+        "Wago latest build does not belong to the product catalog"
+      )
+    return version
+  }
   return validateBuild(version, product)
 }
 

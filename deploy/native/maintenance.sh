@@ -21,7 +21,7 @@ check_release() {
     code=$(curl -q -fsS --max-time 15 --retry 2 -o /dev/null -w '%{http_code}' "$url")
     [[ $code == 200 ]]
   done
-  runuser -u azpublisher -- env -i PATH="$PATH" VERIFY_ONLY=1 "$node" --env-file="$etc/publisher.env" "$worker/deploy/native/promote.mjs" wowf:1.60.1.71619:12
+  runuser -u azpublisher -- env -i PATH="$PATH" "$node" --env-file="$etc/publisher.env" "$worker/deploy/native/promote.mjs" verify-current
 }
 check_release
 if [[ $action == history ]]; then

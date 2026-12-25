@@ -54,7 +54,7 @@ jobs:
           openssl pkey -pubin -in "$RUNNER_TEMP/mysql-public.pem" -noout
           printf 'DATABASE_SERVER_PUBLIC_KEY_FILE=%s\n' "$RUNNER_TEMP/mysql-public.pem" >> "$GITHUB_ENV"
       - run: pnpm --filter @workspace/database migrate
-      - name: Exercise publication against disposable MySQL with fixture downloads
+      - name: Verify wowf bootstrap and read-only releases after automatic Build advancement
         env:
           DATABASE_URL: mysql://root:root@127.0.0.1:3306/azerothcms_publish_test
         run: |

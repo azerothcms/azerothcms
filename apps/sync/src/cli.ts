@@ -42,6 +42,7 @@ async function main() {
     options: {
       product: { type: "string", default: DEFAULT_PRODUCT },
       limit: { type: "string" },
+      "follow-latest": { type: "boolean" },
       "min-free-gib": { type: "string" },
     },
     allowPositionals: true,
@@ -53,10 +54,14 @@ async function main() {
     if (
       (value !== "list" && value !== "import") ||
       extra.length ||
-      (value === "list" && (expected || values.limit || values["min-free-gib"]))
+      (value === "list" &&
+        (expected ||
+          values.limit ||
+          values["min-free-gib"] ||
+          values["follow-latest"]))
     )
       throw new Error(
-        "Usage: history list | history import [version] [--limit 1-5] [--min-free-gib 3+] --product <code>"
+        "Usage: history list | history import [version] [--limit 1-5] [--min-free-gib 3+] [--follow-latest] --product <code>"
       )
     const { pool } = openDatabase()
     try {
@@ -86,15 +91,19 @@ async function main() {
             })
           )
         } else {
-          if (expected && values.limit)
+          if (expected && (values.limit || values["follow-latest"]))
             throw new Error(
-              "Explicit history version cannot be combined with --limit"
+              "Explicit history version cannot be combined with --limit or --follow-latest"
             )
           process.exitCode = await historyImport(
             conn,
             product,
             expected,
-            historyOptions(values.limit, values["min-free-gib"])
+            historyOptions(
+              values.limit,
+              values["min-free-gib"],
+              values["follow-latest"]
+            )
           )
         }
       } finally {
@@ -105,7 +114,7 @@ async function main() {
     }
     return
   }
-  if (values.limit || values["min-free-gib"])
+  if (values.limit || values["min-free-gib"] || values["follow-latest"])
     throw new Error("History options require history import")
   if (command === "latest" && !value) return console.log(await latest(product))
   const importing = command === "import" && !expected

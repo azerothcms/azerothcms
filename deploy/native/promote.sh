@@ -47,10 +47,11 @@ case "$old" in
   4250217e481966ad065e2acb20394e145685cd51|b8b2950947658c78bdb136d52e90634099b242db|360a9497e050204f95464325982382693b0944f2|4ad93946639a6989ed5f109fce44d32a690fa151) ;;
   *) deploy diff -qr --no-dereference "$worker/packages/database/migrations" "$root/releases/$old/packages/database/migrations" ;;
 esac
-manifest=$(source_git show "$sha:deploy/native/products.txt" | head -c 1025)
-(( ${#manifest} < 1025 )) || die "Oversized manifest"
-mapfile -t targets <<< "$manifest"
-as_user azpublisher env PLAN_ONLY=1 "$node" "$worker/deploy/native/promote.mjs" "${targets[@]}"
+mode=preserve-current
+if [[ ! -e "$etc/verified-release" && ! -L "$etc/verified-release" ]]; then
+  mode=$(source_git show "$sha:deploy/native/products.txt" | head -c 128)
+  [[ $mode == wowf:1.60.1.71619:12 ]] || die "Unexpected bootstrap baseline"
+fi
 [[ ! -L $backup && $(stat -c %u:%a "$backup") == 0:700 ]] || die "Unsafe backup directory"
 [[ $(stat -c %u:%a "$etc/backup.cnf") == 0:600 ]] || die "Unsafe backup configuration"
 file=$(mktemp "$backup/pre-$sha.XXXXXXXX.sql.gz")
@@ -61,7 +62,7 @@ sha256sum -c "$file.sha256"
 as_user azupgrade "$node" --env-file="$etc/upgrade.env" "$worker/deploy/native/upgrade.mjs"
 
 # Keep advisory locks through activation. EOF or any other reply aborts publication.
-coproc SYNC { as_user azpublisher "$node" --env-file="$etc/publisher.env" "$worker/deploy/native/promote.mjs" "${targets[@]}"; }
+coproc SYNC { as_user azpublisher "$node" --env-file="$etc/publisher.env" "$worker/deploy/native/promote.mjs" "$mode"; }
 sync_pid=$SYNC_PID
 read -r ready <&"${SYNC[0]}" && [[ $ready == READY ]] || die "Candidate data failed; site unchanged"
 undo=false

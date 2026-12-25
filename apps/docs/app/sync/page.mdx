@@ -78,6 +78,16 @@ pnpm --filter @workspace/sync start history import --limit 1 --min-free-gib 3
 
 显式 --product wowf 可用；其他产品拒绝。history list 输出精确版本、可用状态、已发布/尝试批次；每次默认处理一版，limit 1–5，明确版本不与 limit 同用。空间阈值至少3GiB；达到水位暂停，不删除已发布历史。完整快照导入包括物品基础、详情及字典并验收，目标 ready 才进入正式历史目录，不切换当前发布。源布局或必需字段不兼容应失败并记录，可重试，无永久黑名单。退出码0完成、1参数/异常、2容量暂停、3失败/暂时错误、4等待重试、5全局限流（retryAfterSeconds）。查看[历史 Build 设计](/builds)。
 
+## v0.12 自动跟踪最新 Build
+
+`history import --follow-latest --limit 1 --min-free-gib 3` 仅适用于自动批次，不允许同时指定历史版本。不带此开关的历史同步始终只索引历史版本，绝不改变默认发布指针。
+
+以 Wago 官方 `/api/builds/wowf/latest` 返回的完整版本为目标，并核对同一次 `/api/builds` 中 wowf 精确产品成员关系；两端不一致、网络失败或无法验证时保持旧版，禁止推测最新版本。版本按四段整数比较，只有严格大于当前默认版本才可自动前进。优先同步官方最新，失败后遵循现有重试退避；其它可用历史版本仍可独立补齐。
+
+完整验证候选 ready 批次：物品、中文名称、详情计数均等于匹配数、五张字典完整；自动切换还要求匹配数至少 5,000 且不低于当前默认批次的 95%（真实大幅删减须人工确认，不静默降低阈值）。同一产品锁与数据库事务内重新核对当前及目标，原子更新历史目录和默认指针；任何失败回滚，历史旧版和同版本不会导致默认回退或更换批次。已索引且满足条件的新版本仅做验证与指针事务，不重新下载 CSV。
+
+复用现有容量保护、429 Retry-After、失败记录与退出码；日志包含 previousRunId、previousVersion、activeRunId、activeVersion、defaultAdvanced。自动任务在全部历史完成后仍周期检查官方最新版本，保留旧版和可回看历史数据。
+
 ## 字典与详情
 
 同步标签来自实际 ItemClass、ItemSubClass、GlobalStrings。分类按 ClassID；子类按 (ClassID, SubClassID)，优先真实 VerboseName*lang，品质精确 ITEM_QUALITY0_DESC 到 ITEM_QUALITY8_DESC。装备槽位1–28映射到真实 INVTYPE* 键；绑定1–4为 ITEM_BIND_ON_PICKUP、ITEM_BIND_ON_EQUIP、ITEM_BIND_ON_USE、ITEM_BIND_QUEST；绑定0不显示，未知ID不猜。缺失或重复必需字典键失败。

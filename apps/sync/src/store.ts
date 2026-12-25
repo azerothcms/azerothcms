@@ -19,7 +19,7 @@ import {
   type DetailSource,
   type DetailRow,
 } from "./details.ts"
-import { versionOf, type LabelTable } from "./wago.ts"
+import { compareBuilds, versionOf, type LabelTable } from "./wago.ts"
 
 const scope = "product=? AND locale=?"
 export async function current(
@@ -352,7 +352,8 @@ export async function publishHistorical(
   conn: PoolConnection,
   runId: number,
   product: Product,
-  guard?: () => Promise<void>
+  guard?: () => Promise<void>,
+  followLatest?: string
 ) {
   await conn.beginTransaction()
   try {
@@ -361,11 +362,49 @@ export async function publishHistorical(
     const status = await completeness(conn, runId, run.matchedRows)
     if (!status.base || !status.labels || !status.details)
       throw new Error("Historical batch incomplete")
+    let advance:
+      | {
+          previousRunId: number
+          previousVersion: string
+          activeRunId: number
+          activeVersion: string
+          defaultAdvanced: boolean
+        }
+      | undefined
+    if (followLatest !== undefined) {
+      if (run.version !== followLatest)
+        throw new Error("Unexpected latest target")
+      const active = await publishedRun(conn, product, true)
+      if (!active)
+        throw new Error("No verified current release for latest promotion")
+      const newer = compareBuilds(run.version, active.version) > 0
+      if (
+        newer &&
+        run.matchedRows < Math.max(5000, Math.ceil(active.matchedRows * 0.95))
+      )
+        throw new Error(
+          "Latest candidate below automatic publication threshold"
+        )
+      advance = {
+        previousRunId: active.runId,
+        previousVersion: active.version,
+        activeRunId: newer ? run.runId : active.runId,
+        activeVersion: newer ? run.version : active.version,
+        defaultAdvanced: newer,
+      }
+    }
     await guard?.()
     await indexBuild(conn, product, run.buildId, runId)
+    if (advance?.defaultAdvanced) {
+      const [changed] = await conn.execute<ResultSetHeader>(
+        "UPDATE game_releases SET run_id=? WHERE product=? AND locale=? AND run_id=?",
+        [runId, product, DEFAULT_LOCALE, advance.previousRunId]
+      )
+      if (changed.affectedRows !== 1) throw new Error("Active release changed")
+    }
     await guard?.()
     await conn.commit()
-    return run
+    return { ...run, ...advance }
   } catch (e) {
     await conn.rollback()
     throw e

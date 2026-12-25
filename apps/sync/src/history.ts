@@ -4,6 +4,7 @@ import type { PoolConnection, RowDataPacket } from "@workspace/database"
 import { DEFAULT_LOCALE, type Product } from "@workspace/database/products"
 import {
   candidateRun,
+  current,
   completeness,
   ingest,
   locked,
@@ -14,6 +15,8 @@ import {
 } from "./store.ts"
 import {
   listBuilds,
+  latest,
+  compareBuilds,
   streamDownload,
   WagoRateLimit,
   type Table,
@@ -44,7 +47,11 @@ export function historyReserveBytes(
     throw new Error("Historical capacity estimate exceeds safe bounds")
   return bytes
 }
-export function historyOptions(limitText?: string, freeText?: string) {
+export function historyOptions(
+  limitText?: string,
+  freeText?: string,
+  followLatest = false
+) {
   if (limitText !== undefined && !/^[1-5]$/.test(limitText))
     throw new Error("History limit must be 1–5")
   if (freeText !== undefined && !/^\d+$/.test(freeText))
@@ -53,7 +60,11 @@ export function historyOptions(limitText?: string, freeText?: string) {
     minFreeGiB = Number(freeText ?? "3")
   if (!Number.isSafeInteger(minFreeGiB) || minFreeGiB < 3 || minFreeGiB > 1024)
     throw new Error("History minimum free GiB must be 3–1024")
-  return { limit, minFreeBytes: minFreeGiB * GiB }
+  return {
+    limit,
+    minFreeBytes: minFreeGiB * GiB,
+    ...(followLatest ? { followLatest: true } : {}),
+  }
 }
 
 export async function publishedHistory(conn: PoolConnection, product: Product) {
@@ -168,6 +179,7 @@ export async function historyImport(
   options: ReturnType<typeof historyOptions>,
   deps: {
     list: (product: Product) => ReturnType<typeof listBuilds>
+    latest?: typeof latest
     source: (table: Table, build: string) => AsyncIterable<Uint8Array>
     capacity: typeof historyCapacity
     report: (result: unknown) => void
@@ -178,9 +190,17 @@ export async function historyImport(
     report: (result: unknown) => console.log(JSON.stringify(result)),
   }
 ) {
+  if (options.followLatest && version !== undefined)
+    throw new Error("Follow latest requires automatic history import")
   let versions: Awaited<ReturnType<typeof listBuilds>>
+  let latestVersion: string | undefined
   try {
     versions = await deps.list(product)
+    if (options.followLatest) {
+      latestVersion = await (deps.latest ?? latest)(product, versions)
+      if (!versions.some((row) => row.version === latestVersion))
+        throw new Error("Latest build is not in product catalog")
+    }
   } catch (error) {
     if (error instanceof WagoRateLimit) {
       deps.report({
@@ -204,10 +224,26 @@ export async function historyImport(
       (a, b) =>
         Number(attempts.has(a.version)) - Number(attempts.has(b.version))
     )
+  const queued = eligible.map((row) => row.version)
+  if (latestVersion) {
+    const active = await candidateRun(
+      conn,
+      product,
+      await current(conn, product)
+    )
+    if (!active)
+      throw new Error("No verified current release for latest promotion")
+    if (
+      compareBuilds(latestVersion, active.version) > 0 &&
+      (published.has(latestVersion) || queued.includes(latestVersion))
+    ) {
+      const i = queued.indexOf(latestVersion)
+      if (i !== -1) queued.splice(i, 1)
+      queued.unshift(latestVersion)
+    }
+  }
   const candidates =
-    version !== undefined
-      ? [version]
-      : eligible.slice(0, options.limit).map((row) => row.version)
+    version !== undefined ? [version] : queued.slice(0, options.limit)
   if (!candidates.length) {
     deps.report({
       product,
@@ -279,6 +315,17 @@ export async function historyImport(
             const status = await completeness(conn, indexed, ready.matchedRows)
             if (!status.base || !status.details || !status.labels)
               throw new Error("Published historical snapshot incomplete")
+            if (latestVersion === candidate)
+              return {
+                ...(await publishHistorical(
+                  conn,
+                  indexed,
+                  product,
+                  guard,
+                  latestVersion
+                )),
+                skipped: true,
+              }
             return { ...ready, skipped: true }
           }
           const priorId = (await historyAttempts(conn, product)).get(
@@ -315,7 +362,13 @@ export async function historyImport(
             if (!complete.labels)
               await syncLabels(conn, source, product, run.runId, guard)
             return {
-              ...(await publishHistorical(conn, run.runId, product, guard)),
+              ...(await publishHistorical(
+                conn,
+                run.runId,
+                product,
+                guard,
+                latestVersion === candidate ? latestVersion : undefined
+              )),
               skipped: false,
             }
           } catch (error) {

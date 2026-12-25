@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { openDatabase } from "../../packages/database/src/index.ts"
 import { current, locked } from "../../apps/sync/src/store.ts"
-import { plan, promote, verifyCatalog } from "./promote.mjs"
+import { plan, promote, verifyCatalog, verifyCurrent } from "./promote.mjs"
 
 const a = "wowf:1.60.1.71619:12"
 test("reject invalid products, duplicates, latest and invalid IDs", () => {
@@ -349,14 +349,14 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
     promote(conn, plan(["wowf:1.2.3.4:0"])),
     /Unexpected current/
   )
-  const check = spawnSync(process.execPath, args, {
-    env: { ...process.env, DATABASE_URL: worker.url, VERIFY_ONLY: "1" },
+  const check = spawnSync(process.execPath, [args[0], "verify-current"], {
+    env: { ...process.env, DATABASE_URL: worker.url },
     encoding: "utf8",
     timeout: 30000,
   })
   assert.equal(check.status, 0)
   const mock =
-    "globalThis.fetch=async()=>Response.json({wowf:[{product:'wowf',version:'1.60.1.71619',is_bgdl:false}]})"
+    "globalThis.fetch=async u=>{const row={product:'wowf',version:'1.60.1.71619',is_bgdl:false};return Response.json(u.endsWith('/latest')?row:{wowf:[row]})}"
   const cli = spawnSync(
     process.execPath,
     [
@@ -364,6 +364,7 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
       fileURLToPath(new URL("../../apps/sync/src/cli.ts", import.meta.url)),
       "history",
       "import",
+      "--follow-latest",
       "--product",
       "wowf",
       "--limit",
@@ -410,4 +411,72 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
   assert.deepEqual(Object.keys(cleaned.after), ["wowf"])
   assert.deepEqual(await directory(), after)
   await verifyCatalog(reader.conn, entries)
+  // Simulate a newer default chosen by the sync worker. Keep the old directory intact.
+  const newer = "1.60.2.72000"
+  const [build] = await admin.query(
+    "INSERT INTO game_builds(product,version) VALUES ('wowf',?)",
+    [newer]
+  )
+  const [batch] = await admin.query(
+    "INSERT INTO sync_runs(build_id,product,locale,status,finished_at,item_rows,sparse_rows,matched_rows) SELECT ?,product,locale,status,NOW(),item_rows,sparse_rows,matched_rows FROM sync_runs WHERE id=?",
+    [build.insertId, missing]
+  )
+  const id = batch.insertId
+  for (const table of [
+    "game_items",
+    "game_item_locales",
+    "game_item_details",
+    "game_item_classes",
+    "game_item_subclasses",
+    "game_item_qualities",
+    "game_item_inventory_types",
+    "game_item_bind_types",
+  ]) {
+    const [columns] = await admin.query("SHOW COLUMNS FROM " + table)
+    const names = columns
+      .map((c) => c.Field)
+      .filter((n) => n !== "run_id")
+      .join(",")
+    await admin.query(
+      "INSERT INTO " +
+        table +
+        "(run_id," +
+        names +
+        ") SELECT ?," +
+        names +
+        " FROM " +
+        table +
+        " WHERE run_id=?",
+      [id, missing]
+    )
+  }
+  await admin.query(
+    "INSERT INTO game_build_releases VALUES ('wowf','zhCN',?,?)",
+    [build.insertId, id]
+  )
+  await admin.query("UPDATE game_releases SET run_id=? WHERE product='wowf'", [
+    id,
+  ])
+  const snapshot = await directory()
+  assert.equal(snapshot.length, 2)
+  for (const mode of [
+    "verify-current",
+    "preserve-current",
+    a,
+    "preserve-current",
+  ]) {
+    const res = spawnSync(process.execPath, [args[0], mode], {
+      env: { ...process.env, DATABASE_URL: reader.url },
+      input: "COMMIT\n",
+      encoding: "utf8",
+      timeout: 30000,
+    })
+    assert.equal(res.status, 0)
+    assert.equal(res.stdout.trim(), mode === "verify-current" ? "" : "READY")
+    assert.equal(await current(other, "wowf"), id)
+    assert.deepEqual(await directory(), snapshot)
+  }
+  await admin.query("DELETE FROM game_build_releases WHERE run_id=?", [id])
+  await assert.rejects(verifyCurrent(reader.conn), /Catalog mismatch/)
+  assert.equal(await current(other, "wowf"), id)
 })

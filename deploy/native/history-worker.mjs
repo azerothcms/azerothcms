@@ -39,6 +39,8 @@ export function summarize(stdout) {
       status: row.status,
       ...numbers(row, [
         "runId",
+        "previousRunId",
+        "activeRunId",
         "buildId",
         "matchedRows",
         "sparseRows",
@@ -54,12 +56,16 @@ export function summarize(stdout) {
         "retryAfterSeconds",
       ]),
     }
-    if (
-      typeof row.version === "string" &&
-      /^\d+\.\d+\.\d+\.\d+$/.test(row.version) &&
-      row.version.length <= 64
-    )
-      record.version = row.version
+    for (const key of ["version", "previousVersion", "activeVersion"]) {
+      if (
+        typeof row[key] === "string" &&
+        row[key].length <= 64 &&
+        /^\d+\.\d+\.\d+\.\d+$/.test(row[key])
+      )
+        record[key] = row[key]
+    }
+    if (typeof row.defaultAdvanced === "boolean")
+      record.defaultAdvanced = row.defaultAdvanced
     for (const key of ["before", "after"])
       if (row[key])
         record[key] = numbers(row[key], [
@@ -153,6 +159,7 @@ async function main() {
           cli,
           "history",
           "import",
+          "--follow-latest",
           "--product",
           "wowf",
           "--limit",
@@ -168,6 +175,8 @@ async function main() {
   for (const record of result.records)
     if (record.status === "published" && record.version)
       save(record.version + ".json", result)
+  if (result.records.some((r) => r.defaultAdvanced))
+    save("last-advance.json", result)
   console.log(JSON.stringify(result))
   if (result.status === "error") process.exitCode = 1
 }

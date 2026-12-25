@@ -12,6 +12,7 @@ import {
   syncLabels,
   syncDetails,
   completeness,
+  publishHistorical,
 } from "./store.ts"
 import { collectLabels, type LabelSource } from "./labels.ts"
 import { collectDetails, type DetailRow, type DetailSource } from "./details.ts"
@@ -23,6 +24,8 @@ import {
   type LabelTable,
   type Table,
   listBuilds,
+  compareBuilds,
+  WagoRateLimit,
 } from "./wago.ts"
 
 import {
@@ -1428,6 +1431,183 @@ test("isolated historical candidate resumes sidecars and never changes the activ
         2
       )
       assert.equal(reports.length, 9)
+    } finally {
+      conn.destroy()
+    }
+  } finally {
+    await pool.end()
+  }
+})
+
+test("follow-latest metadata validates numeric versions and exact official membership", async (t) => {
+  assert.equal(compareBuilds("1.60.10.2", "1.60.9.90000"), 1)
+  assert.equal(compareBuilds("1.60.1.9999", "1.60.1.10000"), -1)
+  assert.equal(compareBuilds("1.60.1.71619", "1.60.1.71619"), 0)
+  assert.equal(historyOptions("1", "3", true).followLatest, true)
+  const catalog = [{ version: "1.60.1.71619", isBgdl: false }]
+  let response = { product: "wowf", version: "1.60.1.71619" }
+  t.mock.method(globalThis, "fetch", async () => Response.json(response))
+  assert.equal(await latest("wowf", catalog), catalog[0]!.version)
+  response = { product: "wowf", version: "1.60.1.71620" }
+  await assert.rejects(latest("wowf", catalog), /does not belong/)
+  response = { product: "wow", version: catalog[0]!.version }
+  await assert.rejects(latest("wowf", catalog), /Unexpected Wago product/)
+})
+
+test("isolated follow-latest advances both pointers, resumes indexed builds and rejects unsafe promotion", async () => {
+  const { pool } = openDatabase()
+  try {
+    const conn = await pool.getConnection()
+    try {
+      for (const table of testTables) {
+        await conn.query(
+          "CREATE TEMPORARY TABLE tmp_" + table + " LIKE " + table
+        )
+        await conn.query("ALTER TABLE tmp_" + table + " RENAME TO " + table)
+      }
+      const old = "1.60.1.71542",
+        first = "1.60.1.71619",
+        next = "1.60.2.1",
+        short = "1.60.2.2"
+      let target = first,
+        catalog = [first, old],
+        calls: string[] = []
+      let reports: Record<string, unknown>[] = []
+      const deps = {
+        list: async (_product: Product) =>
+          catalog.map((version) => ({ version, isBgdl: false })),
+        latest: async () => target,
+        capacity: async () => ({
+          available: 5 * 1024 ** 3,
+          dataBytes: 100,
+          indexBytes: 100,
+          largestPublishedItems: 6000,
+        }),
+        report: (row: unknown) => reports.push(row as Record<string, unknown>),
+        source: async function* (table: Table, build: string) {
+          calls.push(table + ":" + build)
+          const n = build === old ? 1 : build === short ? 5500 : 6000
+          if (table === "Item") {
+            yield Buffer.from(
+              "ID,ClassID,SubclassID,IconFileDataID\n" +
+                Array.from(
+                  { length: n },
+                  (_, i) => i + 25 + ",2,7,135274"
+                ).join("\n") +
+                "\n"
+            )
+          } else if (table === "ItemSparse") {
+            for await (const part of detailBytes(
+              Array.from({ length: n }, (_, i) => ({
+                ...detail25,
+                ID: String(i + 25),
+              }))
+            ))
+              yield Buffer.from(part)
+          } else {
+            for await (const part of labelSource()(table))
+              yield Buffer.from(part)
+          }
+        },
+      }
+      const manual = historyOptions("1", "3"),
+        automatic = historyOptions("1", "3", true)
+      await historyImport(conn, "wowf", old, manual, deps)
+      const oldRun = (await publishedHistory(conn, "wowf")).get(old)!
+      await locked(conn, () => publish(conn, oldRun, 0, "wowf"), "wowf")
+      assert.equal(
+        await historyImport(conn, "wowf", undefined, automatic, deps),
+        0
+      )
+      const firstRun = (await publishedHistory(conn, "wowf")).get(first)!
+      assert.equal(await current(conn), firstRun)
+      assert.ok(
+        reports.some(
+          (r) =>
+            r.defaultAdvanced === true &&
+            r.previousRunId === oldRun &&
+            r.activeRunId === firstRun
+        )
+      )
+      catalog = [next, first, old]
+      target = next
+      await historyImport(conn, "wowf", next, manual, deps)
+      const nextRun = (await publishedHistory(conn, "wowf")).get(next)!
+      assert.equal(await current(conn), firstRun)
+      let guards = 0
+      await assert.rejects(
+        locked(
+          conn,
+          () =>
+            publishHistorical(
+              conn,
+              nextRun,
+              "wowf",
+              async () => {
+                if (++guards === 2) throw Error("forced rollback")
+              },
+              next
+            ),
+          "wowf"
+        ),
+        /forced rollback/
+      )
+      assert.equal(await current(conn), firstRun)
+      calls = []
+      reports = []
+      assert.equal(
+        await historyImport(conn, "wowf", undefined, automatic, deps),
+        0
+      )
+      assert.equal(calls.length, 0)
+      assert.equal(await current(conn), nextRun)
+      assert.ok(
+        reports.some(
+          (r) =>
+            r.defaultAdvanced === true &&
+            r.status === "skipped" &&
+            r.bytes === 0
+        )
+      )
+      catalog = [short, next, first, old]
+      target = short
+      assert.equal(
+        await historyImport(conn, "wowf", undefined, automatic, deps),
+        3
+      )
+      assert.equal(await current(conn), nextRun)
+      assert.equal((await publishedHistory(conn, "wowf")).has(short), false)
+      assert.ok(
+        reports.some((r) =>
+          String(r.error).includes("automatic publication threshold")
+        )
+      )
+      calls = []
+      target = old
+      await historyImport(conn, "wowf", undefined, automatic, deps)
+      assert.equal(await current(conn), nextRun)
+      assert.equal(calls.length, 0)
+      target = "1.60.2.3"
+      assert.equal(
+        await historyImport(conn, "wowf", undefined, automatic, deps),
+        3
+      )
+      assert.equal(await current(conn), nextRun)
+      assert.equal(calls.length, 0)
+      assert.equal(
+        await historyImport(conn, "wowf", undefined, automatic, {
+          ...deps,
+          latest: async () => {
+            throw new WagoRateLimit(1800)
+          },
+        }),
+        5
+      )
+      assert.equal(await current(conn), nextRun)
+      await assert.rejects(
+        historyImport(conn, "wowf", old, automatic, deps),
+        /automatic history import/
+      )
     } finally {
       conn.destroy()
     }

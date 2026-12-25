@@ -38,3 +38,31 @@ test("only structured numeric metrics are emitted", () => {
     },
   ])
 })
+
+test("record a zero-download advance without leaking untrusted strings", () => {
+  const row = {
+    product: "wowf",
+    status: "skipped",
+    version: "1.60.2.72000",
+    runId: 15,
+    bytes: 0,
+    previousRunId: 12,
+    previousVersion: "1.60.1.71619",
+    activeRunId: 15,
+    activeVersion: "1.60.2.72000",
+    defaultAdvanced: true,
+  }
+  const { product, ...expected } = row
+  assert.deepEqual(summarize(JSON.stringify(row)), [expected])
+  const [bad] = summarize(
+    JSON.stringify({
+      ...row,
+      previousVersion: "secret",
+      activeVersion: "1.2.3",
+      defaultAdvanced: "true",
+    })
+  )
+  assert.equal(bad.previousVersion, undefined)
+  assert.equal(bad.activeVersion, undefined)
+  assert.equal(bad.defaultAdvanced, undefined)
+})

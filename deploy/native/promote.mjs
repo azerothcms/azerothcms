@@ -199,20 +199,60 @@ export async function promote(conn, entries, beforeCommit = async () => {}) {
   return next(0)
 }
 
+export async function verifyCurrent(conn) {
+  const runId = await current(conn, "wowf")
+  const candidate = runId && (await candidateRun(conn, "wowf", runId))
+  if (!candidate) throw Error("No ready wowf release")
+  const { version, buildId } = candidate
+  await verifyCatalog(conn, [{ product: "wowf", version }])
+  if ((await current(conn, "wowf")) !== runId)
+    throw Error("Default changed during verification")
+  return { runId, buildId, version }
+}
+
+async function release(conn, mode, confirm) {
+  return locked(
+    conn,
+    async () => {
+      const id = await current(conn, "wowf")
+      if (mode === "wowf:1.60.1.71619:12" && id === 12) {
+        const baseline = await candidateRun(conn, "wowf", id)
+        if (baseline?.version === "1.60.1.71619") {
+          await promote(conn, plan([mode]), confirm)
+          return verifyCurrent(conn)
+        }
+      }
+      const prior = await verifyCurrent(conn)
+      if (mode === "verify-current") return prior
+      await confirm()
+      const after = await verifyCurrent(conn)
+      if (
+        after.runId !== prior.runId ||
+        after.buildId !== prior.buildId ||
+        after.version !== prior.version
+      )
+        throw Error("Default changed during application release")
+      return after
+    },
+    "wowf"
+  )
+}
+
 async function main() {
-  const entries = plan(process.argv.slice(2))
-  if (entries.length !== 1) throw Error("Expected only wowf")
-  if (process.env.PLAN_ONLY === "1") return
+  const [mode, ...extra] = process.argv.slice(2)
+  if (
+    extra.length ||
+    !["wowf:1.60.1.71619:12", "preserve-current", "verify-current"].includes(
+      mode
+    )
+  )
+    throw Error("Invalid release mode")
   const { pool } = openDatabase()
   try {
     const conn = await pool.getConnection()
     try {
-      if (process.env.VERIFY_ONLY === "1") {
-        await verifyCatalog(conn, entries)
-        return
-      }
       console.log = console.error
-      const changes = await promote(conn, entries, async () => {
+      const active = await release(conn, mode, async () => {
         process.stdout.write("READY\n")
         const { createInterface } = await import("node:readline")
         const input = createInterface({ input: process.stdin })
@@ -227,8 +267,7 @@ async function main() {
           process.stdin.pause()
         }
       })
-      await verifyCatalog(conn, entries)
-      console.error("Verified wowf build and combat data", changes)
+      console.error("Verified current wowf build", active)
     } finally {
       conn.destroy()
     }

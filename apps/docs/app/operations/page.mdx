@@ -212,25 +212,25 @@ chmod 0644 "$keys"
 ### 日常审批和恢复
 
 1. 在 GitHub 创建 `release-approval` 环境，限制 main，单人仓库将自己设为 Required reviewer，关闭 Prevent self-review，保留手动审批。多人仓库建议独立审批并禁止自批。该环境提供 PUBLISH_HOST、PUBLISH_PORT（默认 22）、PUBLISH_KEY、PUBLISH_KNOWN_HOSTS。仓库保留 DEPLOY_TRANSPORT=cnb、DEPLOY_ENABLED=true、DEPLOY_MODE=prepare。仅在安装、审批规则与隔离演练通过且获授权后设置仓库变量 APPROVED_PUBLISH_ENABLED=true。不要将审批密钥放入普通仓库 secrets。
-2. 更新数据时修改 `deploy/native/products.txt`，每行产品、四段精确版本、预期旧 run ID 以冒号分隔，首次发布填 0。同步只接受唯一的 wowf 产品。已在目标版本且新字典和详情完整时跳过，变更版本需匹配旧指针。测试基线独立于生产清单。代码更新可沿用清单。
+2. products.txt 仅作首次旧站引导白名单，固定 wowf:1.60.1.71619:12。只有未记录成功发布、当前 run 和版本均匹配时才允许补全该基线。首次已前进的完整版本和后续应用发布均只读验证真实当前批次，禁止重新激活旧 Build。
 3. main 推送验证和 CNB 预构建成功后，选择 **Actions → Publish approved main → Run workflow → main**，审核提交和产品清单，批准 release-approval。无 SCP、无逐版 root 命令。服务器独立从 CNB 拉取 main，读取该 SHA 的产品清单，核对准备标记和固定迁移树。新迁移和同步协议变化必须另行审核、更新服务器可信工具。当前只允许 v0.7、v0.9、v0.10 或相同目标迁移树作为起点。
 4. 同步工具持锁准备 wowf 并等待控制器确认。激活前复核 CNB main 与原指针，两站本地和公网健康通过后才发 COMMIT。事务内和提交后核对 wowf 精确版本、详情数量、绑定与伤害字段，wowf 无直接伤害数组，所有范围字段必须保持 NULL。数据校验失败不切换应用。切换后、提交前失败会尝试恢复原应用，未确认不会发布数据。提交后异常仅回切代码，需核对旧 run ID 再单独恢复指针。GitHub 最终公网复查失败或 SSH 中断不代表服务器停止，先看 `journalctl -u azerothcms-publish@完整SHA.service`、current、game_releases、迁移历史和两站，再决定是否重试。不要自动整库覆盖。
 
 ### v0.11 历史目录发布
 
-升级前备份，依次检查 0003、0004 的 SQL 摘要和迁移记录。0004 只回填 wowf 当前已发布且 ready 的批次，四列外键绑定产品、语言、Build 和批次。普通 ready 候选不进入目录。控制器核验当前和候选快照的基础行、语言、五个字典与详情，发布时在同一事务更新当前指针和目标 Build 目录。旧 Build 目录与原批次保留，未变化的产品也复核映射。校验失败回滚本次指针和目录变更，DDL 及先前迁移回填独立保留。历史批量下载需单独批准，本步骤不启动历史任务。
+升级前备份，依次检查 0003、0004 的 SQL 摘要和迁移记录。0004 只回填 wowf 当前已发布且 ready 的批次，四列外键绑定产品、语言、Build 和批次。普通 ready 候选不进入目录。控制器核验当前和候选快照的基础行、语言、五个字典与详情，首次引导补全和自动推进时在同一事务更新当前指针和目标 Build 目录。旧 Build 目录与原批次保留，未变化的产品也复核映射。校验失败回滚本次指针和目录变更，DDL 及先前迁移回填独立保留。历史批量下载需单独批准，本步骤不启动历史任务。
 
 ### 审批后的历史小批同步
 
-安装时仅放置服务和计时器，保持禁用。首次 v0.11 发布成功后还须单独批准启用历史同步，需在批准前核对备份、容量和产品清单。只有 wowf 事务、两站健康和独立历史审批均通过后才启用计时器。每次只处理一个 wowf 精确 Build，完成后五分钟再检查。后台工作以 azpublisher 运行封存工具的 history import，和发布共用非阻塞文件锁。数据库目录和临时目录预检至少 12 GiB，CLI 保留 10 GiB。容量未知或不足时暂停一小时，复查通过才继续。429 全局退避至少 15 分钟并尊重更长 Retry-After。普通失败和等待重试交给同步工具的持久化记录，下一次优先选择未尝试的 Build。未知错误返回失败并延迟重试。完整快照不去重，实际可下载数受来源及磁盘限制。
+安装时仅放置服务和计时器，保持禁用。首次 v0.12 发布成功后还须单独批准启用历史同步，需在批准前核对备份、容量和产品清单。只有 wowf 事务、两站健康和独立历史审批均通过后才启用计时器。每次只处理一个 wowf 精确 Build，完成后五分钟再检查。后台工作以 azpublisher 运行封存工具的 history import，和发布共用非阻塞文件锁。数据库目录和临时目录预检至少 12 GiB，CLI 保留 10 GiB。容量未知或不足时暂停一小时，复查通过才继续。429 全局退避至少 15 分钟并尊重更长 Retry-After。普通失败和等待重试交给同步工具的持久化记录，下一次优先选择未尝试的 Build。未知错误返回失败并延迟重试。完整快照不去重，实际可下载数受来源及磁盘限制。
 
 ### 单独审批清理旧产品
 
-常规迁移、发布与历史同步均不清理旧产品。先确认 wowf 1.60.1.71619、当前与历史目录、两个站点及兼容性，结束旧版回退观察后再批准独立清理。清理前另做私有备份并核对，使用独立账号执行受审查的清理工具，CI 不传 SQL。完成后旧站若依赖已删除产品，不允许直接切回，应先在隔离实例验证恢复。不要清除旧备份或在低磁盘下运行 OPTIMIZE。
+常规迁移、发布与历史同步均不清理旧产品。先确认 wowf 实际当前版本、当前与历史目录、两个站点及兼容性，结束旧版回退观察后再批准独立清理。清理前另做私有备份并核对，使用独立账号执行受审查的清理工具，CI 不传 SQL。完成后旧站若依赖已删除产品，不允许直接切回，应先在隔离实例验证恢复。不要清除旧备份或在低磁盘下运行 OPTIMIZE。
 
 ### 独立维护入口（默认关闭）
 
-首次安装使用本次 v0.11 审核 SHA，不能复用 v0.10 的封存工具。若旧工具已实际安装，应先评估差异和备份旧配置，禁止覆盖已有凭据或原地重跑 bootstrap。发布完成只记录本机已验证的 SHA，不启动历史同步或删除数据。当前清单为 `wowf:1.60.1.71619:12`。维护入口额外要求当前目录、发布成功记录、当次申请和 GitHub main 为同一 SHA，且该固定 Build 是已发布的 wowf 当前与历史目录共同指向的完整批次。
+首次安装使用本次 v0.12 审核 SHA，不能复用 v0.10 的封存工具。若旧工具已实际安装，应先评估差异和备份旧配置，禁止覆盖已有凭据或原地重跑 bootstrap。发布完成只记录本机已验证的 SHA，不启动历史同步或删除数据。首次旧库引导清单为 `wowf:1.60.1.71619:12`。维护入口额外要求当前目录、发布成功记录、当次申请和 GitHub main 为同一 SHA，且数据库实时当前 Build 的就绪批次、精确版本和历史目录一致，维护不依赖首次引导版本。
 
 一次性准备两个不同的 SSH 密钥对，按上文相同方式在个人受信终端生成，文件名分别用 azerothcms-history 和 azerothcms-cleanup。只把公钥交给服务器管理员。为 GitHub 的 wowf-history 与 wowf-cleanup 分别设置独立环境审批、main 限制和各自的 OPS_HOST、OPS_PORT、OPS_KNOWN_HOSTS、OPS_KEY。不要复用发布密钥。获用户授权后才设置仓库变量 WOWF_MAINTENANCE_ENABLED=true。单人仓库可自己审批，需关闭 Prevent self-review。
 
@@ -264,4 +264,12 @@ done
 
 清理前在服务器查阅 `journalctl -u azerothcms-maintenance@preview-SHA.service`，完成隔离恢复演练并确认旧版回退窗口已结束。azpurge 仅对 12 张业务表有 SELECT、DELETE，不能修改迁移表或发布新批次。purge.env 为 root:azpurge 0640。备份以 pre-cleanup 开头。清理按外键顺序执行，删除数量或 wowf 指纹不一致时回滚。任务失败、SSH 中断或锁冲突后先查终端状态与备份，不自动重复删除。
 
-历史任务只使用 history import --product wowf --limit 1 --min-free-gib 10。当前观察到的 23 个 Build 是元数据数量，不保证全部可下载。管理员可查 `journalctl -u azerothcms-history.service`、`/var/lib/azerothcms-history/latest.json` 和同目录的各精确版本 JSON。记录行数、传输字节、耗时、前后磁盘可用量及 InnoDB 数据与索引分配估值和增量。日志仅保留白名单字段，不转发 CLI 原始输出。全部完成后隔六小时复查。暂停后续调度可执行 `systemctl disable --now azerothcms-history.timer`，已运行的一批继续至安全结束。再次启动需重新审批 history。
+历史任务只使用 history import --follow-latest --product wowf --limit 1 --min-free-gib 10。当前观察到的 23 个 Build 是元数据数量，不保证全部可下载。管理员可查 `journalctl -u azerothcms-history.service`、`/var/lib/azerothcms-history/latest.json` 和同目录的各精确版本 JSON。记录行数、传输字节、耗时、前后磁盘可用量及 InnoDB 数据与索引分配估值和增量。日志仅保留白名单字段，不转发 CLI 原始输出。全部完成后隔六小时复查。暂停后续调度可执行 `systemctl disable --now azerothcms-history.timer`，已运行的一批继续至安全结束。再次启动需重新审批 history。
+
+### v0.12 当前版本与应用发布独立推进
+
+已获批准的历史任务在官方最新版本与 wowf 分组一致、四段版本严格前进、候选完整且至少 5000 行并达到当前数量的 95% 后，才由同步 CLI 事务推进默认及历史指针。旧版本同步不改变默认。日志保留 previousRunId、previousVersion、activeRunId、activeVersion 和 defaultAdvanced。已经索引的最新版本可零下载推进，保留原始下载指标。最近一次推进另存于 /var/lib/azerothcms-history/last-advance.json。应用发布持产品锁，在激活前后核对同一批次及完整性。回切代码不改写数据。
+
+### v0.13 以后的演进方案（尚未实施）
+
+本阶段固定 0004 树。等真实 0005 需求出现后再引入追加式校验，历史摘要必须精确匹配，提交新增结构及授权差异供独立环境审批，拒绝破坏性变更。候选同步依赖按审核 SHA 由非特权账户构建，校验后封存为只读版本，批准成功后切换工作目录，保留上版以供回退。普通代码和数据更新沿用 GitHub 审批，不需 SCP 或逐版 root 命令。新增特权、控制器协议或受信运行环境变更仍须管理员一次审核安装。已安装旧封存工具的主机需先审核升级，不会因仓库推送自动换用新工具。
