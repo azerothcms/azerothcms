@@ -32,7 +32,7 @@ Clarify emoji placement and show a bilingual body so contributors can follow the
 - [页面与组件](apps/docs/app/frontend/page.mdx) · [协作与提交](apps/docs/app/contributing/page.mdx)
 - [测试与验收](apps/docs/app/testing/page.mdx) · [发布与恢复](apps/docs/app/operations/page.mdx)
 
-主站已提供中文首页、主题切换、正式服/经典进度服/经典旧世/时光服切换及独立发布批次的物品 ID / 名称前缀搜索。`@workspace/database` 已提供 MySQL 迁移、连接检查和查询测试，参阅[初始化说明](apps/docs/app/database/page.mdx)。[Wago 同步程序](apps/docs/app/sync/page.mdx)已支持导入、发布和回退。完整列表筛选、分页、物品详情及 HTTP API 已实现和验收；图标和更多游戏数据类型待扩展。开发文档站可独立运行，无需数据库。
+主站已提供中文首页、主题切换、正式服/经典进度服/经典旧世/无限服/时光服/燃烧远征周年服切换及独立发布批次的物品 ID / 名称前缀搜索。`@workspace/database` 已提供 MySQL 迁移、连接检查和查询测试，参阅[初始化说明](apps/docs/app/database/page.mdx)。[Wago 同步程序](apps/docs/app/sync/page.mdx)已支持导入、发布和回退。完整列表筛选、分页、物品详情及 HTTP API 已实现和验收；图标和更多游戏数据类型待扩展。开发文档站可独立运行，无需数据库。
 
 ## 共享 UI
 
@@ -49,3 +49,7 @@ import { Button } from "@workspace/ui/components/button"
 ## v0.7 物品详细属性
 
 已为四版本 309,367 条物品补充等级需求、堆叠、携带上限、原始买卖价格、攻击间隔、耐久与说明；字段按真实版本数据保存，缺失保留未知。详情 API 向后兼容，列表不加载说明。
+
+## v0.8.0 六正式产品
+
+新增泰坦重铸「时光服」与燃烧远征周年服，纠正 wowf 显示名为无限服，旧产品代码和数据保留。真实发布385,494条物品和详情、860条标签。主页页脚从根 package.json 读取当前项目发布版本。

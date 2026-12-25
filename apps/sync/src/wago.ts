@@ -72,11 +72,16 @@ async function request<T>(
 
 export async function latest(product: Product = DEFAULT_PRODUCT) {
   if (!isProduct(product)) throw new Error("Invalid Wago product")
-  return request(`/api/builds/${product}/latest`, async (response) => {
-    const build = await response.json()
-    if (build?.product !== product) throw new Error("Unexpected Wago product")
-    return versionOf(build.version)
-  })
+  const version = await request(
+    `/api/builds/${product}/latest`,
+    async (response) => {
+      const build = await response.json()
+      if (build?.product !== product) throw new Error("Unexpected Wago product")
+      return versionOf(build.version)
+    }
+  )
+  // The latest endpoint must agree with the product-keyed build catalog too.
+  return validateBuild(version, product)
 }
 
 // Wago publishes historical versions in a product-keyed catalog. Never infer

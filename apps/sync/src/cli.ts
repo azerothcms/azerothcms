@@ -29,6 +29,8 @@ const minimumRows: Record<Product, number> = {
   wow_classic: 20_000,
   wow_classic_era: 5_000,
   wowf: 5_000,
+  wow_classic_titan: 5_000,
+  wow_anniversary: 5_000,
 }
 
 async function main() {

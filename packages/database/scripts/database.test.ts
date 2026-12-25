@@ -139,12 +139,22 @@ test("published items respect batch, locale and product boundaries", async () =>
 })
 
 test("supported product IDs are exact, not object keys or coercions", () => {
-  assert.deepEqual(Object.keys(PRODUCTS).sort(), [
+  assert.deepEqual(Object.keys(PRODUCTS), [
     "wow",
     "wow_classic",
     "wow_classic_era",
     "wowf",
+    "wow_classic_titan",
+    "wow_anniversary",
   ])
+  assert.deepEqual(PRODUCTS, {
+    wow: "正式服",
+    wow_classic: "经典进度服",
+    wow_classic_era: "经典旧世",
+    wowf: "无限服",
+    wow_classic_titan: "时光服",
+    wow_anniversary: "燃烧远征周年服",
+  })
   assert.equal(DEFAULT_PRODUCT, "wow")
   assert.equal(DEFAULT_LOCALE, "zhCN")
   for (const product of Object.keys(PRODUCTS))
@@ -158,6 +168,10 @@ test("supported product IDs are exact, not object keys or coercions", () => {
     "",
     "WOW",
     "wowt",
+    "wow_classic_era_ptr",
+    "wow_classic_titan_ptr",
+    "wow_anniversary_ptr",
+    "WOW_CLASSIC_TITAN",
     "constructor",
     "__proto__",
     "../wow",
@@ -1069,6 +1083,309 @@ test("optional item details preserve signed and unsigned values, source blanks a
     assert.deepEqual(await listPublishedReleases(db, otherLocale), [])
     assert.deepEqual(
       await db.select().from(builds).where(eq(builds.version, version)),
+      []
+    )
+  } finally {
+    await pool.end()
+  }
+})
+
+test("six supported products isolate their published items, labels and details even when build strings coincide", async () => {
+  const { db, pool } = openDatabase()
+  const locale = "t" + randomUUID().slice(0, 7)
+  const missingLocale = "u" + randomUUID().slice(0, 7)
+  const stamp = Date.now()
+  const sameBuild = "0.0.0." + stamp
+  const adjacentBuild = "0.0.0." + (stamp + 1)
+  const products = [
+    "wow",
+    "wow_classic",
+    "wow_classic_era",
+    "wowf",
+    "wow_classic_titan",
+    "wow_anniversary",
+  ] as const
+  const rollback = new Error("rollback six product fixtures")
+  const wrongParent = (error: unknown) =>
+    error instanceof Error &&
+    (error.cause as NodeJS.ErrnoException)?.code === "ER_NO_REFERENCED_ROW_2"
+  try {
+    await assert.rejects(
+      db.transaction(async (tx) => {
+        async function seed(
+          product: (typeof products)[number],
+          version: string,
+          ordinal: number
+        ) {
+          const [build] = await tx.insert(builds).values({ product, version })
+          const [batch] = await tx
+            .insert(runs)
+            .values({
+              product,
+              locale,
+              buildId: build.insertId,
+              status: "ready",
+              matchedRows: 1,
+              itemRows: 1,
+              sparseRows: 1,
+            })
+          const runId = batch.insertId
+          const marker = product + ":" + version
+          const name = marker + " item"
+          const className = marker + " class"
+          const subclassName = marker + " subclass"
+          const qualityName = marker + " quality"
+          const details: ItemDetails = {
+            requiredLevel: ordinal,
+            stackable: 1,
+            maxCount: 0,
+            buyPrice: ordinal * 100,
+            sellPrice: ordinal,
+            vendorStackCount: 1,
+            maxDurability: null,
+            itemDelay: ordinal,
+            description: marker + " detail",
+          }
+          await tx
+            .insert(items)
+            .values({
+              runId,
+              itemId: 25,
+              classId: 2,
+              subclassId: 0,
+              qualityId: 0,
+            })
+          await tx
+            .insert(itemLocales)
+            .values({ runId, locale, itemId: 25, name })
+          await tx
+            .insert(itemClasses)
+            .values({ runId, locale, classId: 2, name: className })
+          await tx
+            .insert(itemSubclasses)
+            .values({
+              runId,
+              locale,
+              classId: 2,
+              subclassId: 0,
+              name: subclassName,
+            })
+          await tx
+            .insert(itemQualities)
+            .values({ runId, locale, qualityId: 0, name: qualityName })
+          await tx
+            .insert(itemDetails)
+            .values({ runId, locale, itemId: 25, ...details })
+          return {
+            product,
+            version,
+            buildId: build.insertId,
+            runId,
+            name,
+            className,
+            subclassName,
+            qualityName,
+            details,
+          }
+        }
+        const fixtures = []
+        for (const [index, product] of products.entries()) {
+          fixtures.push(
+            await seed(
+              product,
+              product === "wow_anniversary" ? adjacentBuild : sameBuild,
+              index
+            )
+          )
+        }
+        assert.equal(new Set(fixtures.map((row) => row.buildId)).size, 6)
+        assert.equal(new Set(fixtures.map((row) => row.runId)).size, 6)
+        const titan = fixtures.find(
+          (row) => row.product === "wow_classic_titan"
+        )!
+        const anniversary = fixtures.find(
+          (row) => row.product === "wow_anniversary"
+        )!
+        await tx
+          .insert(releases)
+          .values(
+            fixtures
+              .filter((row) => row.product !== "wow_anniversary")
+              .map(({ product, runId }) => ({ product, locale, runId }))
+          )
+        const initial = await listPublishedReleases(tx, locale)
+        assert.equal(initial.length, 5)
+        assert.ok(initial.every((row) => row.product !== "wow_anniversary"))
+        assert.equal(isProduct("wow_anniversary"), true)
+        // A ready, fully populated but unpublished run is invisible publicly.
+        assert.equal(
+          await findPublishedRelease(tx, "wow_anniversary", locale),
+          undefined
+        )
+        assert.equal(
+          await findPublishedItem(tx, "wow_anniversary", locale, 25),
+          undefined
+        )
+        assert.deepEqual(
+          (await findReleaseItem(tx, anniversary.runId, locale, 25))?.details,
+          anniversary.details
+        )
+        assert.equal(
+          await findPublishedRelease(tx, "wow_classic_era_ptr", locale),
+          undefined
+        )
+        assert.equal(
+          await findPublishedItem(tx, "wow_classic_era_ptr", locale, 25),
+          undefined
+        )
+        await assert.rejects(
+          tx
+            .insert(runs)
+            .values({
+              product: "wow_anniversary",
+              locale,
+              buildId: titan.buildId,
+              status: "ready",
+            })
+            .execute(),
+          wrongParent
+        )
+        await assert.rejects(
+          tx
+            .insert(releases)
+            .values({ product: "wow_anniversary", locale, runId: titan.runId })
+            .execute(),
+          wrongParent
+        )
+        await tx
+          .insert(releases)
+          .values({
+            product: "wow_anniversary",
+            locale,
+            runId: anniversary.runId,
+          })
+        const active = await listPublishedReleases(tx, locale)
+        assert.equal(active.length, 6)
+        assert.deepEqual(
+          Object.fromEntries(active.map((row) => [row.product, row.runId])),
+          Object.fromEntries(fixtures.map((row) => [row.product, row.runId]))
+        )
+        assert.deepEqual(await listPublishedReleases(tx, missingLocale), [])
+        for (const [index, fixture] of fixtures.entries()) {
+          const release = await findPublishedRelease(
+            tx,
+            fixture.product,
+            locale
+          )
+          assert.equal(release?.runId, fixture.runId)
+          assert.equal(release?.version, fixture.version)
+          assert.equal(
+            await findPublishedRelease(tx, fixture.product, missingLocale),
+            undefined
+          )
+          const published = await findPublishedItem(
+            tx,
+            fixture.product,
+            locale,
+            25
+          )
+          assert.equal(published?.runId, fixture.runId)
+          assert.equal(published?.version, fixture.version)
+          assert.equal(published?.name, fixture.name)
+          assert.deepEqual(
+            [
+              published?.className,
+              published?.subclassName,
+              published?.qualityName,
+            ],
+            [fixture.className, fixture.subclassName, fixture.qualityName]
+          )
+          assert.deepEqual(published?.details, fixture.details)
+          const pinned = await findReleaseItem(tx, fixture.runId, locale, 25)
+          assert.equal(pinned?.name, fixture.name)
+          assert.deepEqual(
+            [pinned?.className, pinned?.subclassName, pinned?.qualityName],
+            [fixture.className, fixture.subclassName, fixture.qualityName]
+          )
+          assert.deepEqual(pinned?.details, fixture.details)
+          const list = await searchReleaseItems(tx, fixture.runId, locale, "25")
+          assert.equal(list.length, 1)
+          assert.equal(list[0]?.name, fixture.name)
+          assert.deepEqual(
+            [list[0]?.className, list[0]?.subclassName, list[0]?.qualityName],
+            [fixture.className, fixture.subclassName, fixture.qualityName]
+          )
+          assert.equal(Object.hasOwn(list[0]!, "details"), false)
+          assert.deepEqual(
+            await searchReleaseItems(
+              tx,
+              fixture.runId,
+              locale,
+              fixtures[(index + 1) % fixtures.length]!.name
+            ),
+            []
+          )
+          assert.deepEqual(
+            await listReleaseItemLabelOptions(tx, fixture.runId, locale),
+            {
+              classes: [{ id: 2, name: fixture.className }],
+              qualities: [{ id: 0, name: fixture.qualityName }],
+            }
+          )
+          assert.deepEqual(
+            await listReleaseItemLabelOptions(tx, fixture.runId, missingLocale),
+            { classes: [], qualities: [] }
+          )
+          assert.equal(
+            (await findReleaseItem(tx, fixture.runId, missingLocale, 25))
+              ?.details,
+            null
+          )
+        }
+        // A newer Titan build deliberately shares Anniversary's version; moving
+        // Titan's pointer does not repoint Anniversary or any of the old four.
+        const replacement = await seed("wow_classic_titan", adjacentBuild, 99)
+        await tx
+          .update(releases)
+          .set({ runId: replacement.runId })
+          .where(
+            and(
+              eq(releases.product, "wow_classic_titan"),
+              eq(releases.locale, locale)
+            )
+          )
+        assert.deepEqual(
+          (await findPublishedItem(tx, "wow_classic_titan", locale, 25))
+            ?.details,
+          replacement.details
+        )
+        assert.deepEqual(
+          (await findReleaseItem(tx, titan.runId, locale, 25))?.details,
+          titan.details
+        )
+        for (const fixture of fixtures.filter(
+          (row) => row.product !== "wow_classic_titan"
+        )) {
+          assert.equal(
+            (await findPublishedRelease(tx, fixture.product, locale))?.runId,
+            fixture.runId
+          )
+          assert.deepEqual(
+            (await findPublishedItem(tx, fixture.product, locale, 25))?.details,
+            fixture.details
+          )
+        }
+        throw rollback
+      }),
+      (err) => err === rollback
+    )
+    assert.deepEqual(await listPublishedReleases(db, locale), [])
+    assert.deepEqual(
+      await db.select().from(builds).where(eq(builds.version, sameBuild)),
+      []
+    )
+    assert.deepEqual(
+      await db.select().from(builds).where(eq(builds.version, adjacentBuild)),
       []
     )
   } finally {

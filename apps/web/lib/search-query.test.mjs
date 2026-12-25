@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { PRODUCTS } from "@workspace/database/products"
 import { parseSearchQuery } from "./search-query.ts"
 import {
   itemDetailHref,
@@ -65,7 +66,7 @@ test("item list defaults, normalized IDs and bounded numeric fields", () => {
   )
   assert.equal(parseItemList({ q: "x".repeat(80) }).valid, true)
   assert.equal(parseItemList({ q: "😀".repeat(80) }).valid, true)
-  for (const product of ["wow", "wow_classic", "wow_classic_era", "wowf"]) {
+  for (const product of Object.keys(PRODUCTS)) {
     assert.equal(parseItemList({ product }).product, product)
   }
 })
@@ -157,4 +158,27 @@ test("canonical hrefs preserve effective filters and batch without redundant def
     valid: true,
     ...input,
   })
+})
+
+test("six official products retain their canonical identities and labels", () => {
+  assert.deepEqual(PRODUCTS, {
+    wow: "正式服",
+    wow_classic: "经典进度服",
+    wow_classic_era: "经典旧世",
+    wowf: "无限服",
+    wow_classic_titan: "时光服",
+    wow_anniversary: "燃烧远征周年服",
+  })
+  for (const product of Object.keys(PRODUCTS)) {
+    const params = { product, query: "35", page: 2, runId: "42" }
+    const href = new URL(itemDetailHref(35, params), "https://example.invalid")
+    assert.equal(href.pathname, "/items/35")
+    assert.equal(href.searchParams.get("product") ?? "wow", product)
+    assert.equal(href.searchParams.get("runId"), "42")
+    assert.equal(
+      parseItemList(Object.fromEntries(href.searchParams)).product,
+      product
+    )
+  }
+  assert.equal(parseItemList({ product: "wow_classic_era_ptr" }).valid, false)
 })

@@ -1,5 +1,6 @@
 import "@workspace/database/env"
 import { openDatabase, type RowDataPacket } from "@workspace/database"
+import { isProduct, type Product } from "@workspace/database/products"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { collect, type Source, type Item } from "./parse.ts"
@@ -95,17 +96,46 @@ test("optional item fields can be absent, but required fields and supplied value
   }
 })
 
-test("Wago build discovery validates the requested product, including explicit historical builds", async (t) => {
+test("Wago build discovery validates latest and explicit build membership for six supported products only", async (t) => {
+  const titan = "3.80.2.71312"
+  const anniversary = "2.5.6.71321"
   const catalogue = {
     wow: [{ product: "wow", version: "1.0.0.1" }],
     wowf: [{ product: "wowf", version: "1.0.0.2" }],
     wow_classic: [{ product: "wow", version: "1.0.0.1" }],
+    wow_classic_titan: [{ product: "wow_classic_titan", version: titan }],
+    wow_anniversary: [{ product: "wow_anniversary", version: anniversary }],
+    // Wago can list an identical build in distinct channels. PTR stays unsupported.
+    wow_classic_era_ptr: [
+      { product: "wow_classic_era_ptr", version: anniversary },
+    ],
   }
   const responses: [string, unknown][] = [
     ["/api/builds/wow/latest", { product: "wow", version: "1.0.0.1" }],
+    ["/api/builds", catalogue],
     ["/api/builds/wowf/latest", { product: "wowf", version: "1.0.0.2" }],
+    ["/api/builds", catalogue],
+    [
+      "/api/builds/wow_classic_titan/latest",
+      { product: "wow_classic_titan", version: titan },
+    ],
+    ["/api/builds", catalogue],
+    [
+      "/api/builds/wow_anniversary/latest",
+      { product: "wow_anniversary", version: anniversary },
+    ],
+    ["/api/builds", catalogue],
     ["/api/builds/wowf/latest", { product: "wow", version: "1.0.0.1" }],
     ["/api/builds/wowf/latest", { product: "wowf", version: "bad" }],
+    // Latest says anniversary but grouped membership has only its PTR sibling.
+    [
+      "/api/builds/wow_anniversary/latest",
+      { product: "wow_anniversary", version: anniversary },
+    ],
+    ["/api/builds", { ...catalogue, wow_anniversary: [] }],
+    ["/api/builds", catalogue],
+    ["/api/builds", catalogue],
+    ["/api/builds", catalogue],
     ["/api/builds", catalogue],
     ["/api/builds", catalogue],
     ["/api/builds", catalogue],
@@ -118,14 +148,27 @@ test("Wago build discovery validates the requested product, including explicit h
   })
   assert.equal(await latest(), "1.0.0.1")
   assert.equal(await latest("wowf"), "1.0.0.2")
+  assert.equal(await latest("wow_classic_titan"), titan)
+  assert.equal(await latest("wow_anniversary"), anniversary)
   await assert.rejects(latest("wowf"), /Unexpected Wago product/)
   await assert.rejects(latest("wowf"), /Invalid Wago build/)
+  await assert.rejects(latest("wow_anniversary"), /does not belong/)
   assert.equal(await validateBuild("1.0.0.2", "wowf"), "1.0.0.2")
   await assert.rejects(validateBuild("1.0.0.1", "wowf"), /does not belong/)
   await assert.rejects(
     validateBuild("1.0.0.1", "wow_classic"),
     /does not belong/
   )
+  assert.equal(await validateBuild(titan, "wow_classic_titan"), titan)
+  assert.equal(await validateBuild(anniversary, "wow_anniversary"), anniversary)
+  await assert.rejects(
+    validateBuild(anniversary, "wow_classic_titan"),
+    /does not belong/
+  )
+  assert.equal(isProduct("wow_classic_era_ptr"), false)
+  const ptr = "wow_classic_era_ptr" as Product
+  await assert.rejects(latest(ptr), /Invalid Wago product/)
+  await assert.rejects(validateBuild(anniversary, ptr), /Invalid Wago product/)
   await assert.rejects(validateBuild("../bad", "wowf"), /Invalid Wago build/)
   assert.equal(responses.length, 0)
 })
@@ -1084,6 +1127,157 @@ test("isolated detail sync matches immutable published items, skips unmatched sp
           "wow_classic"
         ),
         /No ready published release/
+      )
+    } finally {
+      conn.destroy()
+      other.release()
+    }
+  } finally {
+    await pool.end()
+  }
+})
+
+test("isolated new live products ingest, publish, labels and details without cross-product mixing", async () => {
+  const { pool } = openDatabase()
+  try {
+    const conn = await pool.getConnection()
+    const other = await pool.getConnection()
+    try {
+      // All tables in this test are connection-local, never real publications.
+      for (const table of [
+        "game_builds",
+        "sync_runs",
+        "game_items",
+        "game_item_locales",
+        "game_releases",
+        "game_item_classes",
+        "game_item_subclasses",
+        "game_item_qualities",
+        "game_item_details",
+      ]) {
+        await conn.query(`CREATE TEMPORARY TABLE tmp_${table} LIKE ${table}`)
+        await conn.query(`ALTER TABLE tmp_${table} RENAME TO ${table}`)
+      }
+      const cases = [
+        {
+          product: "wowf",
+          name: "无限测试物品",
+          version: "1.0.0.1",
+          price: "35",
+          label: "Jewelry(OBSOLETE)",
+        },
+        {
+          product: "wow_classic_titan",
+          name: "时光测试物品",
+          version: "3.80.2.71312",
+          price: "36",
+          label: "珠宝",
+        },
+        {
+          product: "wow_anniversary",
+          name: "周年测试物品",
+          version: "2.5.6.71321",
+          price: "36",
+          label: "珠宝",
+        },
+      ] as const
+      const runIds: number[] = []
+      for (const entry of cases) {
+        const { product, version, name, price, label } = entry
+        const run = await locked(
+          conn,
+          async () => {
+            await assert.rejects(
+              locked(other, async () => {}, product),
+              /Another sync/
+            )
+            const another =
+              product === "wow_classic_titan"
+                ? "wow_anniversary"
+                : "wow_classic_titan"
+            assert.equal(await locked(other, async () => true, another), true)
+            const imported = await ingest(
+              conn,
+              version,
+              source(
+                "ID,ClassID,SubclassID,IconFileDataID\n25,2,7,135274\n",
+                `ID,Display_lang,OverallQualityID,ItemLevel,InventoryType\n25,${name},1,2,21\n`
+              ),
+              1,
+              product
+            )
+            await publish(conn, imported.runId, 0, product)
+            return imported.runId
+          },
+          product
+        )
+        runIds.push(run)
+        const dictionary = labelSource({
+          ItemClass: classLabels.replace("宝石", label),
+        })
+        const labels = await syncLabels(
+          conn,
+          (table, build) => {
+            assert.equal(build, version)
+            return dictionary(table)
+          },
+          product
+        )
+        assert.equal(labels.runId, run)
+        const details = await syncDetails(
+          conn,
+          (build) => {
+            assert.equal(build, version)
+            return detailBytes([
+              {
+                ...detail25,
+                Display_lang: name,
+                ItemLevel: "2",
+                BuyPrice: price,
+                MaxDurability: product === "wowf" ? "" : "20",
+                ItemDelay: "1900",
+              },
+            ])
+          },
+          product
+        )
+        assert.equal(details.runId, run)
+        assert.equal(details.matchedRows, 1)
+      }
+      assert.equal(new Set(runIds).size, 3)
+      assert.equal(await current(conn), 0)
+      for (const [i, entry] of cases.entries())
+        assert.equal(await current(conn, entry.product), runIds[i])
+      await locked(
+        conn,
+        async () => {
+          await assert.rejects(
+            publish(conn, runIds[1]!, runIds[2]!, "wow_anniversary"),
+            /not ready/
+          )
+        },
+        "wow_anniversary"
+      )
+      const [rows] = await conn.query<RowDataPacket[]>(
+        "SELECT b.product,b.version,l.name,d.buy_price,d.max_durability,c.name AS class_name FROM game_releases p JOIN sync_runs r ON r.id=p.run_id JOIN game_builds b ON b.id=r.build_id JOIN game_item_locales l ON l.run_id=r.id AND l.item_id=25 AND l.locale=p.locale JOIN game_item_details d ON d.run_id=r.id AND d.item_id=25 AND d.locale=p.locale JOIN game_item_classes c ON c.run_id=r.id AND c.class_id=3 AND c.locale=p.locale ORDER BY r.id"
+      )
+      assert.deepEqual(
+        rows.map((row) => [
+          row.product,
+          row.version,
+          row.name,
+          row.buy_price,
+          row.max_durability,
+          row.class_name,
+        ]),
+        cases.map(({ product, version, name, price, label }) => [
+          product,
+          version,
+          name,
+          Number(price),
+          product === "wowf" ? null : 20,
+          label,
+        ])
       )
     } finally {
       conn.destroy()

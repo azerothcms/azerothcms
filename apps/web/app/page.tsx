@@ -43,6 +43,7 @@ export default async function Page({
       <section className="mx-auto flex w-full max-w-2xl flex-col gap-6 text-center">
         <ProductNavigation
           releases={catalog.releases}
+          catalogStatus={catalog.status}
           product={product}
           path="/"
         />

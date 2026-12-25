@@ -70,7 +70,7 @@ https://wago.tools/db2/ItemSparse/csv?build=12.1.7.71586&locale=zhCN
 
 ### 产品范围与发布模型
 
-首批支持正式服 `wow`、经典进度服 `wow_classic`、经典旧世 `wow_classic_era`、时光服 `wowf`，统一使用 `zhCN`。PTR 和更多历史产品后续按 Wago 真实产品及字段扩展。每个产品的版本号从 Wago 获取，不写死为当前值。
+首批支持正式服 `wow`、经典进度服 `wow_classic`、经典旧世 `wow_classic_era`、无限服 `wowf`，统一使用 `zhCN`。PTR 和更多历史产品后续按 Wago 真实产品及字段扩展。每个产品的版本号从 Wago 获取，不写死为当前值。
 
 沿用同一 MySQL 数据库及现有联合约束：`game_builds(product, version)`、`sync_runs(product, locale, build_id)`、`game_releases(product, locale)`。批次只在完整校验成功后成为 ready；当前发布指针每个产品和语言独立，历史 ready 批次保留但当前阶段公共页面仅显示正式发布指针。不添加重复数据表，不做全量历史导入。
 
@@ -95,8 +95,8 @@ https://wago.tools/db2/ItemSparse/csv?build=12.1.7.71586&locale=zhCN
 
 - Wago `/api/builds` 实际产品分组，显式版本属于对应产品才允许导入；四产品 latest 均验证成功。8 个真实 CSV 表头均含当前映射字段，共享解析兼容可选字段缺失并记录 NULL。
 - 首次导入阈值分别为 wow 100,000、wow_classic 20,000、wow_classic_era 5,000、wowf 5,000；对当前或更新版本还要求达到同产品上一发布批次的 95%。已知更早版本不错误复用当前版本条数阈值。历史版本字符串可能在不同 Wago 产品分组共享，仍按产品归属验证与本地独立批次隔离。
-- 数据库真实隔离 4/4、同步回归 6/6、Database/Sync/Web TypeScript、Web ESLint、Web/Docs 生产构建通过。实际 HTTP 16 项通过，包括未发布、非法/重复产品参数、默认产品、真实时光服与健康检查；`/api/health` 仅在默认产品 ready 时返回 200，否则 503，不泄露凭据。
-- 浏览器验证桌面切换正式服和时光服、搜索 ID25 后保留版本、移动端 390px 无溢出。真实同 ID25 在正式服等级为 1，在时光服等级为 2；证明作用域并非仅替换界面标签。
+- 数据库真实隔离 4/4、同步回归 6/6、Database/Sync/Web TypeScript、Web ESLint、Web/Docs 生产构建通过。实际 HTTP 16 项通过，包括未发布、非法/重复产品参数、默认产品、真实无限服与健康检查；`/api/health` 仅在默认产品 ready 时返回 200，否则 503，不泄露凭据。
+- 浏览器验证桌面切换正式服和无限服、搜索 ID25 后保留版本、移动端 390px 无溢出。真实同 ID25 在正式服等级为 1，在无限服等级为 2；证明作用域并非仅替换界面标签。
 
 | 产品 | 版本 | Item 行数 | ItemSparse 行数 | 已关联 | 当前发布批次 |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -128,8 +128,20 @@ https://wago.tools/db2/ItemSparse/csv?build=12.1.7.71586&locale=zhCN
 
 ## v0.7 ItemSparse 详细属性（开发计划）
 
-实证数据：精确版本 [WoWDBDefs ItemSparse.dbd](https://github.com/wowdev/WoWDBDefs/blob/master/definitions/ItemSparse.dbd) 的两种布局 6FCC3191（wow/wowf）与 B51F7C79（classic/era）。四版本 ItemSparse 都具备 RequiredLevel、Stackable、MaxCount、BuyPrice、SellPrice、VendorStackCount、ItemDelay、Description_lang；只有经典进度服和经典旧世有 MaxDurability，正式服及时光服缺列，保存 NULL。价格为客户端原始基础值（铜币），不可视为实时商人折扣或拍卖行价格；VendorStackCount 是独立数量，不假设价格为单件。ItemDelay 毫秒，MaxDurability 为模板最大耐久点。暂不解释装备职业/种族位掩码及技能/阵营需求，后续有证据再加。
+实证数据：精确版本 [WoWDBDefs ItemSparse.dbd](https://github.com/wowdev/WoWDBDefs/blob/master/definitions/ItemSparse.dbd) 的两种布局 6FCC3191（wow/wowf）与 B51F7C79（classic/era）。四版本 ItemSparse 都具备 RequiredLevel、Stackable、MaxCount、BuyPrice、SellPrice、VendorStackCount、ItemDelay、Description_lang；只有经典进度服和经典旧世有 MaxDurability，正式服及无限服缺列，保存 NULL。价格为客户端原始基础值（铜币），不可视为实时商人折扣或拍卖行价格；VendorStackCount 是独立数量，不假设价格为单件。ItemDelay 毫秒，MaxDurability 为模板最大耐久点。暂不解释装备职业/种族位掩码及技能/阵营需求，后续有证据再加。
 
 新增独立 details 同步命令，从当前已发布 ready run 精确 build 重新获取同产品 zhCN ItemSparse CSV，严格校验必需表头、ID 唯一、字段有符号/无符号位宽、UTF-8、长度，不使用猜测值。对 source 行数==已有 sparseRows、匹配物品行数==matchedRows、同一 ID 的名称、品质、物品等级和装备类型与已发布记录进行核对；允许已记录的未匹配源行（例如进度服 61 行），不把其当成已导入物品。流式解析和有界批量 SQL，使用既有产品/语言锁；在同一事务按 run_id、locale 替换详情，更新前后锁定核对发布指针，任何下载、校验、SQL 失败回滚全部。避免把整个 CSV 原文加载进内存，不提交源数据文件。真实四版 ID25 基础购买/出售 18/3、18/3、35/7、35/7；攻击间隔 2600/1900/1900/1900ms；耐久 NULL/20/20/NULL，说明明确为空。待实现后逐一核验真实值及原发布指针。
 
-本机验收：四产品已通过 pnpm --filter @workspace/sync start details --product 产品名 完成真实详情同步。正式服源/匹配 176750/176750、进度服 88766/88705、旧世 24442/24442、时光服 19470/19470。总计 309367 条详情；实际发布批次仍为 4/13/14/12，原始物品无变更，61 条未匹配源记录没有新增物品。ID25 的需求等级/堆叠/携带上限/商人堆叠均为 1/1/0/1，价格、耐久和攻击间隔符合前述证据，说明为空字符串。
+本机验收：四产品已通过 pnpm --filter @workspace/sync start details --product 产品名 完成真实详情同步。正式服源/匹配 176750/176750、进度服 88766/88705、旧世 24442/24442、无限服 19470/19470。总计 309367 条详情；实际发布批次仍为 4/13/14/12，原始物品无变更，61 条未匹配源记录没有新增物品。ID25 的需求等级/堆叠/携带上限/商人堆叠均为 1/1/0/1，价格、耐久和攻击间隔符合前述证据，说明为空字符串。
+
+## v0.8 六个正式产品支持（开发计划）
+
+依据暴雪国服《魔兽世界》[泰坦重铸服务器「时光」官网](https://wow.blizzard.cn/news/trr/20251113/43039_1270773.html) 与[「无限」官网](https://wow.blizzard.cn/worldsoul/)，以及官方版本 API [泰坦](https://us.version.battle.net/v2/products/wow_classic_titan/versions)、[周年纪念版](https://us.version.battle.net/v2/products/wow_anniversary/versions)、[无限](https://us.version.battle.net/v2/products/wowf/versions)，现有 wowf 指无限服，不是泰坦重铸时光。仅修正中文显示名，不改变产品代码、已有发布指针或历史版本。新增 wow_classic_titan「时光服」3.80.2.71312（仅 CN）及 wow_anniversary「燃烧的远征周年纪念版」2.5.6.71321（多区域）。两版均为正式产品，PTR/Beta 暂不加入。
+
+真实 Wago /api/builds 的产品分组与 /api/builds/产品/latest 版本核对两项一致。两个新产品五个 CSV 接口合计 10/10 HTTP 200 text/csv；所有 v0.7 字段兼容，布局 Item 39911A3F，ItemSparse B51F7C79，ItemClass 35680EB8，ItemSubClass 1E67DB87，GlobalStrings D40F6D96。周年 build 也出现在 era_ptr 分组，始终按明确 product 归属验证，不创建重复测试服。建议新产品首批保守最低匹配数量 5000，完整导入后再以实际发布数量作为后续基准；无需新增数据库表。
+
+依次导入两版真实 Item/ItemSparse，依据真实计数、显式 build 归属、现有严格校验发布，之后独立补齐 labels/details；不修改已有四产品。UI 仅显示正式产品且未发布时提示准备中，绝不跳转默认正式服；六版导航需桌面、移动端可用，全部产品支持同 ID 独立版本。真实 ID25 两个新产品原始价格36/7铜币、耐久20、攻击间隔1900ms，物品等级2；ID35 原始价格48/9、耐久25、攻击间隔2900ms。实际导入核验全部 9 个品质标签和详细属性，完整结果后更新文档。
+
+### 六产品本机数据验收
+
+新产品首批均验证 ready 并独立发布。泰坦重铸 run31 Item 46182、ItemSparse 46001，发布46001条，181条仅Item未纳入；周年纪念 run32 Item30151、ItemSparse30144，发布30126条，18条名称为空未纳入，7条仅Item未纳入。两个新产品完整同步标签（18/119/9、17/104/9）和详情（46001、30126）。旧四产品发布指针保持4/13/14/12，六产品合计385494条物品和详情、860条分类字典。未发布和异常字段继续按原规则拒绝。隔离数据库8/8、同步14/14、Web查询解析6/6。

@@ -89,7 +89,7 @@ GET /api/items?q=25&page=1&pageSize=20
 ### v0.5.0 实际验收
 
 - 数据库隔离 5/5、查询参数与 URL 测试 5/5，生产 HTTP 冒烟 45 个 API 请求通过；真实四产品列表、ID25 详情、0 筛选、NULL 字段、字面 SQL 通配符、分页稳定、跨产品批次与失效批次均验证。额外以随机命名空库及不可达回环端口独立启动生产预览，实际验证 503 DATA_NOT_READY 与 SERVICE_UNAVAILABLE，响应均 no-store，随后删除测试库。
-- Web 与 Docs 生产构建、Web 与 Database TypeScript、Web ESLint、Git diff 校验通过；Chromium 1440px 桌面和 390px 移动端实测时光服连续 5+5 页不重复、组合筛选重置页码、搜索保留筛选、详情返回保留 product/runId/page、版本变化后刷新，移动端无横向溢出。截图仅保存在本地忽略构建目录。
+- Web 与 Docs 生产构建、Web 与 Database TypeScript、Web ESLint、Git diff 校验通过；Chromium 1440px 桌面和 390px 移动端实测无限服连续 5+5 页不重复、组合筛选重置页码、搜索保留筛选、详情返回保留 product/runId/page、版本变化后刷新，移动端无横向溢出。截图仅保存在本地忽略构建目录。
 - shadcn 官方 Native Select 与 Pagination 安装预览因 registry 网络超时未引入，本阶段使用已安装 Field、Input、Button、Card、Alert 及语义化导航链接，未增加依赖或重复实现基础组件。后续结合真实类别/品质字典替换 ID 输入，不假定各产品枚举含义一致。图标、Tooltip、更多数据表待后续验证。
 
 ## v0.6 / v0.7 向后兼容字段

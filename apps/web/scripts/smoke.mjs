@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import process from "node:process"
+import { PRODUCTS } from "@workspace/database/products"
 
 const base = process.argv[2] ?? "http://127.0.0.1:3100"
 const cases = [
@@ -62,7 +63,7 @@ for (const productParam of [
 }
 
 const publishedProducts = new Map()
-for (const product of ["wow", "wow_classic", "wow_classic_era", "wowf"]) {
+for (const product of Object.keys(PRODUCTS)) {
   const home = await page("/?product=" + product)
   const results = await page("/items?product=" + product + "&q=25")
   const marker = selectedProduct(home.html)
@@ -92,6 +93,44 @@ for (const product of ["wow", "wow_classic", "wow_classic_era", "wowf"]) {
     )
   }
   console.log("PASS product scope", product, marker ? "ready" : "not ready")
+}
+
+for (const path of ["/", "/items?q=25"]) {
+  const { html } = await page(path)
+  const options = new Map()
+  for (const [, tag, content] of html.matchAll(
+    /<a\b([^>]*)>([\s\S]*?)<\/a>/g
+  )) {
+    const code = tag.match(/\bdata-product-option="([^"]+)"/)?.[1]
+    if (!code) continue
+    const state = tag.match(/\bdata-release-state="([^"]+)"/)?.[1]
+    const href = tag.match(/\bhref="([^"]+)"/)?.[1]
+    assert.ok(href, "product navigation href")
+    assert.ok(!options.has(code), "no repeated product navigation option")
+    options.set(code, state)
+    const target = new URL(href.replace(/&amp;/g, "&"), base)
+    assert.equal(target.searchParams.get("product") ?? "wow", code)
+    assert.equal(target.pathname, path.startsWith("/items") ? "/items" : "/")
+    assert.equal(
+      target.searchParams.get("q"),
+      path.startsWith("/items") ? "25" : null
+    )
+    const label = decodeHtml(content.replace(/<[^>]*>/g, ""))
+    assert.ok(label.includes(PRODUCTS[code]), code + ": canonical product name")
+    if (publishedProducts.get(code)) {
+      assert.equal(state, "published")
+      assert.match(label, /\b\d+\.\d+\.\d+\.\d+\b/)
+    } else {
+      assert.equal(state, "not-ready")
+      assert.ok(
+        label.includes("准备中"),
+        code + ": published version not fabricated"
+      )
+      assert.doesNotMatch(label, /\b\d+\.\d+\.\d+\.\d+\b/)
+    }
+  }
+  assert.deepEqual([...options.keys()].sort(), Object.keys(PRODUCTS).sort())
+  console.log("PASS complete official product navigation", path)
 }
 
 const health = await fetch(new URL("/api/health", base))
@@ -195,6 +234,7 @@ for (const [product, ready] of publishedProducts) {
   }
   const result = await api("/api/items?q=25&" + scope)
   assertRelease(result, product)
+  readyVersions.set(product, result.version)
   assert.equal(result.page, 1)
   assert.equal(result.pageSize, 20)
   assert.equal(result.hasMore, false)
@@ -208,7 +248,6 @@ for (const [product, ready] of publishedProducts) {
     assertItemDetail(detail.item, result.items[0])
     readyDetails.set(product, result.runId)
     readySamples.set(product, detail.item)
-    readyVersions.set(product, detail.version)
   } else {
     await apiError(detailPath, 404, "ITEM_NOT_FOUND", "id")
   }
@@ -589,6 +628,8 @@ const expectedId25 = {
   wow_classic: ["5.5.4.71317", 18, 3, 1900, 20],
   wow_classic_era: ["1.15.9.71313", 35, 7, 1900, 20],
   wowf: ["1.60.1.71619", 35, 7, 1900, null],
+  wow_classic_titan: ["3.80.2.71312", 36, 7, 1900, 20],
+  wow_anniversary: ["2.5.6.71321", 36, 7, 1900, 20],
 }
 
 const extendedFields = [
@@ -669,6 +710,101 @@ for (const [product, sample] of readySamples) {
   )
   console.log(
     "PASS extended detail source values, missing/zero/negative and stale state",
+    product
+  )
+}
+
+for (const product of ["wow_classic_titan", "wow_anniversary"]) {
+  if (!publishedProducts.get(product)) continue
+  const version = readyVersions.get(product)
+  const exactVersion = expectedId25[product][0] === version
+  if (exactVersion) {
+    const sample = readySamples.get(product)
+    assert.ok(sample?.details, product + ": known build ID25 available")
+    assert.deepEqual(
+      [
+        sample.iconFileDataId,
+        sample.qualityId,
+        sample.baseItemLevel,
+        sample.inventoryType,
+        sample.classId,
+        sample.subclassId,
+        sample.details.requiredLevel,
+        sample.details.stackable,
+        sample.details.maxCount,
+        sample.details.vendorStackCount,
+      ],
+      [135274, 1, 2, 21, 2, 7, 1, 1, 0, 1],
+      product + ": known build raw ID25 attributes"
+    )
+  }
+
+  const listing = await api("/api/items?q=35&product=" + product)
+  assertRelease(listing, product)
+  assert.equal(listing.version, version)
+  if (exactVersion)
+    assert.equal(listing.items.length, 1, product + ": known build ID35")
+  if (!listing.items.length) continue
+  const detail = await api(
+    "/api/items/35?product=" + product + "&runId=" + listing.runId
+  )
+  assertRelease(detail, product, listing)
+  assertItemDetail(detail.item, listing.items[0])
+  assert.equal(detail.item.id, 35)
+  const details = detail.item.details
+  if (exactVersion) {
+    assert.ok(details, product + ": verified ID35 details backfilled")
+    assert.deepEqual(
+      [
+        detail.item.iconFileDataId,
+        detail.item.qualityId,
+        detail.item.baseItemLevel,
+        detail.item.inventoryType,
+        details.buyPrice,
+        details.sellPrice,
+        details.maxDurability,
+        details.itemDelay,
+      ],
+      [135145, 1, 2, 17, 48, 9, 25, 2900],
+      product + ": exact known build ID35 values"
+    )
+  }
+  const html = await page(
+    "/items/35?product=" + product + "&runId=" + listing.runId
+  )
+  assert.equal(selectedProduct(html.html), product)
+  if (details !== null) {
+    const visible = decodeHtml(html.visible)
+    for (const [label, value] of [
+      [
+        "基础购买价",
+        details.buyPrice === null ? "未知" : details.buyPrice + " 铜币",
+      ],
+      [
+        "基础出售价",
+        details.sellPrice === null ? "未知" : details.sellPrice + " 铜币",
+      ],
+      ["最大耐久", details.maxDurability ?? "未知"],
+      [
+        "攻击间隔",
+        details.itemDelay === null
+          ? "未知"
+          : details.itemDelay / 1000 + " 秒（" + details.itemDelay + " 毫秒）",
+      ],
+    ])
+      assert.ok(
+        visible.includes(label + " " + value),
+        product + ": ID35 detail " + label
+      )
+  } else assert.ok(html.html.includes('data-item-details="not-ready"'))
+  await apiError(
+    "/api/items/35?product=" + product + pinned,
+    409,
+    "VERSION_CHANGED",
+    "runId"
+  )
+  console.log(
+    "PASS new product ID35 list/detail isolation and source values",
     product
   )
 }

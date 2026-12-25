@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import project from "../../../package.json"
 import { GeistSans } from "geist/font/sans"
 import { GeistMono } from "geist/font/mono"
 import "@workspace/ui/globals.css"
@@ -43,13 +44,7 @@ export default function RootLayout({
             </Suspense>
             <main className="flex-1">{children}</main>
             <footer className="border-t px-4 py-5 text-center text-xs text-muted-foreground">
-              AzerothCMS · 游戏数据来自{" "}
-              <a
-                href="https://wago.tools/"
-                className="underline underline-offset-4"
-              >
-                Wago.Tools
-              </a>
+              AzerothCMS v{project.version}
             </footer>
           </div>
         </ThemeProvider>

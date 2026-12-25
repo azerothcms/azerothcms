@@ -81,6 +81,7 @@ export default async function ItemsPage({
       <div className="flex justify-start">
         <ProductNavigation
           releases={catalog.releases}
+          catalogStatus={catalog.status}
           product={product}
           path="/items"
           query={query}
