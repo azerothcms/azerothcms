@@ -4,7 +4,11 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { eq } from "drizzle-orm"
 import { openDatabase } from "../src/index.ts"
-import { findPublishedItem } from "../src/items.ts"
+import {
+  findPublishedItem,
+  findPublishedRelease,
+  searchReleaseItems,
+} from "../src/items.ts"
 import { builds, itemLocales, items, releases, runs } from "../src/schema.ts"
 
 test("reject invalid configuration before creating a pool", () => {
@@ -65,6 +69,42 @@ test("published items respect batch, locale and product boundaries", async () =>
         assert.equal(
           await findPublishedItem(tx, product, "enUS", 25),
           undefined
+        )
+        assert.equal(
+          (await findPublishedRelease(tx, product, locale))?.runId,
+          runId
+        )
+        assert.equal(await findPublishedRelease(tx, product, "enUS"), undefined)
+        assert.equal(
+          (await searchReleaseItems(tx, runId, locale, "25"))[0]?.qualityId,
+          0
+        )
+        assert.equal(
+          (await searchReleaseItems(tx, runId, locale, "破损"))[0]?.id,
+          25
+        )
+        await tx.insert(items).values([
+          { runId, itemId: 26 },
+          { runId, itemId: 27 },
+          { runId, itemId: 28 },
+        ])
+        await tx.insert(itemLocales).values([
+          { runId, locale, itemId: 27, name: "literal%_!" },
+          { runId, locale, itemId: 28, name: "literalXY" },
+        ])
+        assert.equal(
+          (await searchReleaseItems(tx, runId, locale, "26"))[0]?.name,
+          null
+        )
+        assert.deepEqual(
+          (await searchReleaseItems(tx, runId, locale, "literal%_")).map(
+            (row) => row.id
+          ),
+          [27]
+        )
+        assert.deepEqual(
+          await searchReleaseItems(tx, runId, locale, "4294967296"),
+          []
         )
         throw rollback
       }),

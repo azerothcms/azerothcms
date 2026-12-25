@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm"
+import { and, asc, eq, sql } from "drizzle-orm"
 import type { MySql2Database } from "drizzle-orm/mysql2"
 import { builds, itemLocales, items, releases, runs } from "./schema.ts"
 
@@ -44,4 +44,73 @@ export async function findPublishedItem(
     )
     .limit(1)
   return row
+}
+
+// Read the current release once; searches then use this immutable ready batch.
+export async function findPublishedRelease(
+  db: MySql2Database,
+  product: string,
+  locale: string
+) {
+  const [row] = await db
+    .select({
+      version: builds.version,
+      runId: runs.id,
+      product: releases.product,
+      locale: releases.locale,
+      matchedRows: runs.matchedRows,
+      itemRows: runs.itemRows,
+    })
+    .from(releases)
+    .innerJoin(runs, eq(runs.id, releases.runId))
+    .innerJoin(builds, eq(builds.id, runs.buildId))
+    .where(
+      and(
+        eq(releases.product, product),
+        eq(releases.locale, locale),
+        eq(runs.status, "ready")
+      )
+    )
+    .limit(1)
+  return row
+}
+
+export async function searchReleaseItems(
+  db: MySql2Database,
+  runId: number,
+  locale: string,
+  query: string
+) {
+  const numeric = /^\d+$/.test(query)
+  const id = numeric ? Number(query) : undefined
+  if (numeric && (!Number.isSafeInteger(id) || id! < 1 || id! > 0xffffffff))
+    return []
+  // Name search treats SQL wildcard characters literally and uses a bounded prefix.
+  const prefix = query.replace(/[!%_]/g, "!$&") + "%"
+  const filter = numeric
+    ? eq(items.itemId, id!)
+    : query
+      ? sql`${itemLocales.name} LIKE ${prefix} ESCAPE '!'`
+      : undefined
+  return db
+    .select({
+      id: items.itemId,
+      name: itemLocales.name,
+      iconFileDataId: items.iconFileDataId,
+      qualityId: items.qualityId,
+      baseItemLevel: items.baseItemLevel,
+      classId: items.classId,
+    })
+    .from(items)
+    .leftJoin(
+      itemLocales,
+      and(
+        eq(itemLocales.runId, items.runId),
+        eq(itemLocales.itemId, items.itemId),
+        eq(itemLocales.locale, locale)
+      )
+    )
+    .where(and(eq(items.runId, runId), filter))
+    .orderBy(asc(items.itemId))
+    .limit(21)
 }

@@ -32,7 +32,7 @@ Clarify emoji placement and show a bilingual body so contributors can follow the
 - [页面与组件](apps/docs/app/frontend/page.mdx) · [协作与提交](apps/docs/app/contributing/page.mdx)
 - [测试与验收](apps/docs/app/testing/page.mdx) · [发布与恢复](apps/docs/app/operations/page.mdx)
 
-主站当前为示例页面。`@workspace/database` 已提供 MySQL 迁移、连接检查和查询测试，参阅[初始化说明](apps/docs/app/database/page.mdx)。[Wago 同步程序](apps/docs/app/sync/page.mdx)已支持导入、发布和回退。主站物品接口待开发。开发文档站可独立运行，无需数据库。
+主站已提供中文首页、主题切换及实际发布批次的物品 ID / 名称前缀搜索。`@workspace/database` 已提供 MySQL 迁移、连接检查和查询测试，参阅[初始化说明](apps/docs/app/database/page.mdx)。[Wago 同步程序](apps/docs/app/sync/page.mdx)已支持导入、发布和回退。完整列表筛选、分页、物品详情和 HTTP API 待开发。开发文档站可独立运行，无需数据库。
 
 ## 共享 UI
 

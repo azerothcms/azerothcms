@@ -53,3 +53,19 @@ foreach ($page in $pages) {
 ## 验收记录
 
 每次记录提交标识、运行环境、数据版本、输入、期望、实际结果和未测范围。失败时附脱敏日志与复现步骤。部署前按[发布与恢复](/operations)确认回退路径。
+
+## v0.3.0 真实页面回归
+
+使用已发布的 wow / zhCN 12.1.7.71586 实际数据，先运行：
+
+```bash
+pnpm --filter @workspace/database test
+pnpm --filter web test:search
+pnpm --filter web build
+pnpm --filter docs build
+pnpm --filter web exec next start -H 127.0.0.1 -p 3100
+pnpm --filter web test:smoke
+```
+
+HTTP smoke 从生产构建验证首页 176750 物品 / 实际版本、ID25 / 中文名称匹配、
+空结果、非法 ID；5 条全部通过。数据库事务测试验证版本、语言、批次、通配字符及 base-only 情况，并回滚测试行。
