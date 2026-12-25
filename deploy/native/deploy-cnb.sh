@@ -98,14 +98,16 @@ else
     export npm_config_registry="$registry"
     export npm_config_child_concurrency=2
     # Copies preserve release group ownership, unlike links to a private shared store.
-    export npm_config_package_import_method=copy
-    pnpm install --frozen-lockfile --prod=false --network-concurrency=4 --config.enable-global-virtual-store=false || die "Frozen dependency installation failed"
+    pnpm install --frozen-lockfile --prod=false --network-concurrency=4 --config.enable-global-virtual-store=false --config.package-import-method=copy || die "Frozen dependency installation failed"
     pnpm --filter web build || die "Web build failed"
     pnpm --filter docs build || die "Docs build failed"
   )
 
   printf '%s\n' "$sha" > "$stage/.release-sha"
   verify_build "$stage"
+  # Never chmod or chgrp an inode that is shared with the private pnpm store.
+  [[ -z "$(find "$stage" -type f -links +1 -print -quit)" ]] || die "Build contains hard-linked files; use pnpm copy mode"
+  chgrp -R -h azweb "$stage"
   [[ -z "$(find "$stage" ! -group azweb -print -quit)" ]] || die "Build files must belong to the azweb group"
   printf '%s\n' "$sha" > "$stage/.deploy-ready"
   chmod -R g+rX "$stage"

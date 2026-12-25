@@ -124,3 +124,5 @@ CNB 访问令牌 [官方说明](https://docs.cnb.cool/zh/guide/access-token.html
 验收：本地 Shell/YAML/Docs；真实 GitHub main → CNB 完整 SHA 对比；服务器只读 git ls-remote；镜像 prepare 实际 build 成功；确保生产服务未启动。用户确认前保持自动部署关闭。
 
 国内构建不再调用 Google Fonts：保留同一 Geist 字体家族，使用官方 OFL-1.1 Geist npm 包固定 1.10.0，经腾讯 npm 镜像核实存在；由 next/font/local 打包本地字体，构建不依赖 Google Fonts 外网。腾讯 npm 镜像已核实 next 16.5.1、react 19.3.1、mysql2 3.27.0、drizzle-orm 0.45.4、pnpm 11.25.0 的实际版本和 integrity 字段。
+
+Debian 首次 CNB prepare 实测 Web/Docs 编译成功但 pnpm 11 的环境变量没有实际启用 copy，硬链接导致运行组检查失败。部署脚本改为显式 --config.package-import-method=copy，先验证暂存文件没有共享硬链接，才统一 azweb 组并保留权限检查；不修改私有共享 store 或放宽权限。手动运行前进入 /www/azerothcms 并使用 sudo -H -u azdeploy，避免 root 工作目录导致 pnpm EACCES。
