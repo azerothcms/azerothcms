@@ -4,47 +4,62 @@ umask 027
 export PATH=/opt/nvm/versions/node/v26.15.1/bin:/usr/local/bin:/usr/bin:/bin
 
 readonly root=/www/azerothcms
-readonly repository="$root/repository.git"
 readonly releases="$root/releases"
-readonly url=https://github.com/azerothcms/azerothcms.git
 readonly unit=azerothcms-web.service
 
 die() { echo "$*" >&2; exit 1; }
-[[ $# == 2 ]] || die "Usage: $0 prepare|deploy|rollback <40-character SHA>"
+[[ $# -ge 2 ]] || die "Usage: $0 prepare|receive SHA SHA256 size < archive.tar.gz; or deploy|rollback SHA"
 mode=$1
 sha=$2
-[[ "$mode" == prepare || "$mode" == deploy || "$mode" == rollback ]] || die "Invalid mode"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "Invalid commit SHA"
+case "$mode" in
+  prepare|receive)
+    [[ $# == 4 && "$3" =~ ^[0-9a-f]{64}$ && "$4" =~ ^[1-9][0-9]{0,9}$ ]] || die "Expected SHA256 and byte count"
+    digest=$3
+    size=$4
+    (( size <= 2147483648 )) || die "Archive exceeds 2 GiB"
+    ;;
+  deploy|rollback) [[ $# == 2 ]] || die "Unexpected arguments" ;;
+  *) die "Invalid mode" ;;
+esac
 [[ "$(id -un)" == azdeploy ]] || die "Run as azdeploy, not root"
 [[ -d "$releases" && -w "$root" ]] || die "Initialize /www/azerothcms first"
-[[ "$(node --version)" == v26.15.1 && "$(pnpm --version)" == 11.25.0 ]] || die "Unexpected Node/pnpm version"
+[[ "$(node --version)" == v26.15.1 ]] || die "Unexpected Node version"
 
 exec 9>"$root/deploy.lock"
 flock -n 9 || die "Another deployment is running"
 release="$releases/$sha"
 stage=
+archive=
 cleanup() {
   if [[ -n "$stage" && "$stage" == "$releases/.$sha.part."* && -d "$stage" ]]; then
     rm -rf -- "$stage"
   fi
+  if [[ -n "$archive" && "$archive" == "$root/.bundle.$sha."* && -f "$archive" ]]; then
+    rm -- "$archive"
+  fi
 }
 trap cleanup EXIT
 
-if [[ "$mode" != rollback ]]; then
-  [[ -d "$repository" ]] || git init --bare "$repository"
-  git --git-dir="$repository" fetch --no-tags "$url" refs/heads/main
-  [[ "$(git --git-dir="$repository" rev-parse FETCH_HEAD)" == "$sha" ]] || die "Requested SHA is no longer the current main tip"
-  if [[ ! -f "$release/.deploy-ready" ]]; then
+if [[ "$mode" == prepare || "$mode" == receive ]]; then
+  archive=$(mktemp "$root/.bundle.$sha.XXXXXXXX")
+  head -c "$((size+1))" > "$archive"
+  [[ "$(wc -c < "$archive")" -eq "$size" ]] || die "Incomplete or oversized transfer"
+  [[ "$(sha256sum "$archive" | cut -d ' ' -f 1)" == "$digest" ]] || die "Archive SHA256 mismatch"
+  if [[ -f "$release/.deploy-ready" ]]; then
+    [[ "$(cat "$release/.bundle-sha256")" == "$digest" ]] || die "This SHA already has a different verified archive"
+  else
     [[ ! -e "$release" && ! -L "$release" ]] || die "Incomplete release exists; investigate before retrying"
     stage=$(mktemp -d "$releases/.$sha.part.XXXXXXXX")
-    git --git-dir="$repository" archive "$sha" | tar -x -C "$stage"
-    (
-      cd "$stage"
-      pnpm install --frozen-lockfile
-      pnpm --filter web build
-      pnpm --filter docs build
-      printf '%s\n' "$sha" > .deploy-ready
-    )
+    tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$stage"
+    [[ -f "$stage/.release-sha" && "$(cat "$stage/.release-sha")" == "$sha" ]] || die "Archive commit mismatch"
+    [[ -f "$stage/apps/web/.next/BUILD_ID" && -f "$stage/apps/docs/.next/BUILD_ID" && -f "$stage/apps/web/node_modules/next/dist/bin/next" && -f "$stage/packages/database/scripts/cli.ts" && -f "$stage/apps/sync/src/cli.ts" ]] || die "Release missing required build/runtime files"
+    while IFS= read -r -d '' link; do
+      target=$(realpath -e "$link")
+      [[ "$target" == "$stage/"* ]] || die "External package symlink"
+    done < <(find "$stage" -type l -print0)
+    printf '%s\n' "$digest" > "$stage/.bundle-sha256"
+    printf '%s\n' "$sha" > "$stage/.deploy-ready"
     chmod -R g+rX "$stage"
     chmod 750 "$stage"
     mv -T "$stage" "$release"

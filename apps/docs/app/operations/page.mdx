@@ -37,7 +37,7 @@ pnpm --filter docs start
 
 ## Debian 13.2 自有服务器部署目标（待实现与上线验证）
 
-用户确认生产域名 `db.lei.cool`，服务器 Debian 13.2，不使用 Docker，尚未安装 MySQL。服务器只读检查确认 x86_64、4 核、3.6 GiB 内存、57 GiB 可用磁盘、无 Swap，只有 SSH 22 端口监听。已经配置并验证 2 GiB Swap 作为构建峰值缓冲。采用原生 systemd + Caddy + GitHub Actions 发布，不在代码仓库保存 SSH 密钥、数据库连接串或证书。
+用户确认生产域名 `db.lei.cool`，服务器 Debian 13.2，不使用 Docker，已安装 MySQL 8.4.13。服务器只读检查确认 x86_64、4 核、3.6 GiB 内存、57 GiB 可用磁盘、无 Swap，只有 SSH 22 端口监听。已经配置并验证 2 GiB Swap 作为构建峰值缓冲。采用原生 systemd + Caddy + GitHub Actions 发布，不在代码仓库保存 SSH 密钥、数据库连接串或证书。
 
 ### 首次准备
 
@@ -48,7 +48,7 @@ pnpm --filter docs start
 
 ### 代码自动部署
 
-GitHub `main` → CI（冻结 lockfile、类型检查、lint、数据库/同步测试、Web/Docs 生产构建）→ 受保护 production 环境 → SSH 专用最小权限账号 → 在服务器独立 release 目录检出确切 Git SHA 并构建 → 本机健康检查 → 原子切换 current 指针并重启 systemd → 经 `https://db.lei.cool` 验证。构建或健康检查失败绝不覆盖上一可用 release；保留上一 SHA 以支持回滚。生产数据库迁移要求先备份并确认向后兼容，不把应用回滚等同于数据库回滚。
+GitHub `main` → CI（冻结 lockfile、类型检查、lint、数据库/同步测试、Web/Docs 生产构建）→ 受保护 production 环境 → SSH 专用最小权限账号 → GitHub runner 打包确切 Git SHA 的 Linux 构建与依赖、迁移工具及源码，执行重新解包冒烟检查 → SSH 上传至服务器独立 release 目录，校验 SHA256 和长度后解包 → 本机健康检查 → 原子切换 current 指针并重启 systemd → 经 `https://db.lei.cool` 验证。构建或健康检查失败绝不覆盖上一可用 release；保留上一 SHA 以支持回滚。生产数据库迁移要求先备份并确认向后兼容，不把应用回滚等同于数据库回滚。
 
 按 [Caddy 官方 Debian 安装文档](https://caddyserver.com/docs/install) 使用官方原生软件包和 systemd 服务，保留已有 Caddyfile 的其他站点。为 `db.lei.cool` 新增独立站点块，反代 `127.0.0.1:3000`。配置后执行 `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`，验证通过才 `systemctl reload caddy`。Caddy [自动 HTTPS](https://caddyserver.com/docs/automatic-https) 负责证书申请、续期和 HTTP 跳转；确认 DNS 与 80/443 可达。Docs 服务独立运行在回环 3001，是否公开及单独域名由用户确定。Wago 同步作为独立按需/定时任务，不因每次提交重导所有产品；发布指针仍经过质量门槛。
 
@@ -65,16 +65,25 @@ db.lei.cool {
 
 部署根目录按用户要求使用 /www/azerothcms；该路径不是 Caddy 静态站点根：
 
-- deploy/native/deploy.sh：只允许 azdeploy 用户运行，使用 GitHub main 的准确 SHA，准备独立 release，Web/Docs 构建通过才切换 current，健康检查失败恢复原有指针。首次可使用 prepare 先构建，再迁移和导入数据库，最后 deploy 激活；rollback 仅允许已准备的版本。迁移目录变更需要管理员先备份、迁移并为该 SHA 创建审批标记，不自动执行破坏性迁移。
+- deploy/native/deploy.sh：只允许 azdeploy 用户运行，接收 GitHub main 对应的已验证 Linux 发布包，检查 SHA、包长度、文件及 SHA256 后准备独立 release，Web/Docs 已由 CI 构建通过才切换 current，健康检查失败恢复原有指针。首次可使用 prepare 先上传并解包，再迁移和导入数据库，最后 deploy 激活；rollback 仅允许已准备的版本。迁移目录变更需要管理员先备份、迁移并为该 SHA 创建审批标记，不自动执行破坏性迁移。
 - deploy/native/azerothcms-web.service、Caddyfile、azerothcms.sudoers：固定 Node 路径及回环端口，Web 服务以 azweb 身份运行；sudo 仅允许 azdeploy 启停这一项服务。
-- deploy/native/ssh-deploy.sh 为生产 SSH 公钥的受限命令，只接受完整 Git SHA，不接受任意 shell 命令。以 root 安装两个脚本到 /usr/local/libexec 并保持 root 所有权，authorized_keys 中启用 restrict 和 command。
+- deploy/native/ssh-deploy.sh 为生产 SSH 公钥的受限命令，仅接受 prepare 或 receive、完整 Git SHA、SHA256 和字节数，通过 SSH stdin 传输发布包，不接受任意 shell 命令。以 root 安装两个脚本到 /usr/local/libexec 并保持 root 所有权，authorized_keys 中启用 restrict 和 command。
 - .github/workflows/ci-deploy.yml：每次 main 推送、PR 进行验证；GitHub Ubuntu runner 使用官方预装的临时原生 MySQL 8.0 作兼容性回归，不使用 Docker。生产 MySQL 8.4 LTS 对应本地通过的验收。部署任务只有仓库变量 DEPLOY_ENABLED=true、main、测试全通过且 production 环境可用时才会运行。DEPLOY_HOST/DEPLOY_PORT 为变量，DEPLOY_SSH_KEY/DEPLOY_KNOWN_HOSTS 为 Secrets；服务器主机公钥必须独立核对，不能关闭 SSH 校验。
-- 目前服务器已核实 2 GiB Swap、Caddy 已安装、从 Gitee 官方镜像同步的 NVM 0.42.0 Git 提交与上游一致，Node.js 26.15.1 和 pnpm 11.25.0 已成功安装。MySQL 与网站服务仍在首次配置过程中，尚未上线。
+- 目前服务器已核实 2 GiB Swap、Caddy 已安装、从 Gitee 官方镜像同步的 NVM 0.42.0 Git 提交与上游一致，Node.js 26.15.1 和 pnpm 11.25.0 已成功安装。MySQL 已通过回环监听验证，数据库及三套账号权限文件已创建，部署与服务账号及 /www/azerothcms 已准备，网站服务仍在首次配置过程中，尚未上线。
 
 ### 权限与启用顺序
 
-1. 管理员创建 azweb（无交互 shell）与 azdeploy（专用 SSH 用户）账号；让 azdeploy 可写 /www/azerothcms、releases 与仓库缓存，azweb 仅可读取构建产物。目录使用 azweb 组和 setgid；禁止赋予 azdeploy 任意 sudo。
+1. 管理员创建 azweb（无交互 shell）与 azdeploy（专用 SSH 用户）账号；让 azdeploy 可写 /www/azerothcms、releases 与临时上传包，azweb 仅可读取构建产物。目录使用 azweb 组和 setgid；禁止赋予 azdeploy 任意 sudo。
 2. 在 /etc/azerothcms/web.env 写入仅允许 SELECT 的 DATABASE_URL，由 root 以 0600 保存并经 systemd EnvironmentFile 注入。同步和迁移分别用单独的写入账号和迁移账号，凭据不进入仓库与日志。
-3. 管理员安装 root 所有的 service/脚本和 sudoers 文件，先用 visudo -cf 检查，systemctl daemon-reload。首次 prepare 目标 SHA 后从该目录完成数据库迁移及游戏数据导入，按各产品 status 的真实 ready ID 发布，最后 deploy 相同 SHA。默认网站健康检查要求正式服已发布。
+3. 管理员安装 root 所有的 service/脚本和 sudoers 文件，先用 visudo -cf 检查，systemctl daemon-reload。首次 prepare 目标 SHA、校验包长度和 SHA256 后从该目录完成数据库迁移及游戏数据导入，按各产品 status 的真实 ready ID 发布，最后 deploy 相同 SHA。默认网站健康检查要求正式服已发布。
 4. 合并 Caddy 站点配置、先验证再 reload，并从公网检查 HTTPS。独立确认 SSH host key、创建专用密钥并设置 GitHub production Secrets，只有首次部署完成后才开启 DEPLOY_ENABLED。
 5. 服务器 release 不自动删除。保留当前和上一个已验证版本，定期人工检查磁盘与备份后只清理由自己确认不再需要的旧 SHA 目录。
+
+
+### 无 GitHub 出站依赖的部署（服务器网络不稳定）
+
+- GitHub Actions 在 Ubuntu x86_64、Node 26.15.1/pnpm 11.25.0 上执行依赖安装、全部检查和 Web/Docs 构建。
+- deploy/native/pack.sh 从精确 Git SHA 归档源码，附带已装好的 Linux node_modules 和构建输出；检查依赖软链接只指向包内，重新解包并验证数据库连接、同步 status 及网站启动。归档与 SHA256 存为同次 Actions artifact，不推送凭据或数据库。
+- 同次流水线的 production job 下载验证产物，用固定主机公钥、专用受限 SSH 密钥向服务器发送归档标准输入；服务端限制 2 GiB，验证实际字节数、SHA256、提交标记及构建文件，完整解包后才执行原子切换及健康检查。服务器本身不执行 git fetch、pnpm install 或构建。通过 CI 的 prepare 模式可先解包而不启动网站，管理员先完成迁移及首次正式服数据发布，再手工 deploy 同一 SHA。
+- GitHub repository variables: DEPLOY_ENABLED 默认未开启，DEPLOY_MODE 可设 prepare（首次，仅解包）或 receive（自动部署），DEPLOY_HOST 和 DEPLOY_PORT 为服务器的 SSH 地址和端口；SSH secrets 仍为 DEPLOY_SSH_KEY 和 DEPLOY_KNOWN_HOSTS。部署前从 GitHub API 核对目标 SHA 仍是 main 最新提交。
+- 也可在 Windows 下载同次 Actions artifact，并通过 SCP 传给服务器的管理员（非受限 GitHub SSH 密钥），在服务器用 azdeploy 执行 deploy/native/deploy.sh prepare SHA SHA256 size 并从归档 stdin 读取。线上启用之前，仍须核实真实 GitHub Actions Linux 打包和用户服务器接收结果，本机 Windows 静态检查不等于上线验证。
