@@ -1,8 +1,8 @@
 import { parse } from "csv-parse"
 import { pipeline } from "node:stream/promises"
-import type { Table } from "./wago.ts"
+import type { ItemTable } from "./wago.ts"
 
-export type Source = (table: Table) => AsyncIterable<Uint8Array | string>
+export type Source = (table: ItemTable) => AsyncIterable<Uint8Array | string>
 type Row = Record<string, string>
 type Base = {
   classId: number | null
@@ -42,7 +42,7 @@ function numberField(row: Row, key: string) {
 
 async function read(
   source: Source,
-  table: Table,
+  table: ItemTable,
   onRow: (row: Row) => void | Promise<void>
 ) {
   const parser = parse({

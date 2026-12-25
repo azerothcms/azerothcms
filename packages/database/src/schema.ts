@@ -96,6 +96,62 @@ export const itemLocales = mysqlTable(
   ]
 )
 
+// Localized dictionary sidecars are scoped to the immutable item run.
+export const itemClasses = mysqlTable(
+  "game_item_classes",
+  {
+    runId: uint("run_id").notNull(),
+    locale: locale(),
+    classId: uint("class_id").notNull(),
+    name: varchar("name", { length: 255 }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.locale, t.classId] }),
+    foreignKey({
+      name: "class_run_locale",
+      columns: [t.runId, t.locale],
+      foreignColumns: [runs.id, runs.locale],
+    }),
+  ]
+)
+
+export const itemSubclasses = mysqlTable(
+  "game_item_subclasses",
+  {
+    runId: uint("run_id").notNull(),
+    locale: locale(),
+    classId: uint("class_id").notNull(),
+    subclassId: uint("subclass_id").notNull(),
+    name: varchar("name", { length: 255 }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.locale, t.classId, t.subclassId] }),
+    foreignKey({
+      name: "subclass_run_locale",
+      columns: [t.runId, t.locale],
+      foreignColumns: [runs.id, runs.locale],
+    }),
+  ]
+)
+
+export const itemQualities = mysqlTable(
+  "game_item_qualities",
+  {
+    runId: uint("run_id").notNull(),
+    locale: locale(),
+    qualityId: uint("quality_id").notNull(),
+    name: varchar("name", { length: 255 }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.locale, t.qualityId] }),
+    foreignKey({
+      name: "quality_run_locale",
+      columns: [t.runId, t.locale],
+      foreignColumns: [runs.id, runs.locale],
+    }),
+  ]
+)
+
 export const releases = mysqlTable(
   "game_releases",
   {

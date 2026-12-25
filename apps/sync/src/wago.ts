@@ -12,7 +12,9 @@ import {
 } from "@workspace/database/products"
 
 const origin = "https://wago.tools"
-export type Table = "Item" | "ItemSparse"
+export type ItemTable = "Item" | "ItemSparse"
+export type LabelTable = "ItemClass" | "ItemSubClass" | "GlobalStrings"
+export type Table = ItemTable | LabelTable
 
 export function versionOf(value: unknown) {
   if (

@@ -41,3 +41,7 @@ Clarify emoji placement and show a bilingual body so contributors can follow the
 ```tsx
 import { Button } from "@workspace/ui/components/button"
 ```
+
+## v0.6 分类与品质字典
+
+四版本共 584 条真实分类、子类和品质标签，按发布批次隔离，原有 309,367 条物品保持不变。列表、详情及筛选使用当前版本实际名称，无法映射时保留原始 ID。生产数据库需单独迁移与同步标签，详见[同步文档](apps/docs/app/sync/page.mdx)。

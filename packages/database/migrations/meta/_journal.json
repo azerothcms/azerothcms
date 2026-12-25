@@ -8,6 +8,13 @@
       "when": 1798181831105,
       "tag": "0000_game_data",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1798190430586,
+      "tag": "0001_item_labels",
+      "breakpoints": true
     }
   ]
 }

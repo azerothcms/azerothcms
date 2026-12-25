@@ -2,6 +2,7 @@ import "server-only"
 
 import {
   findReleaseItem,
+  listReleaseItemLabelOptions,
   listPublishedReleases,
   openDatabase,
   searchReleaseItems,
@@ -80,5 +81,19 @@ export async function getItem(id: number, release: PublishedRelease) {
   } catch {
     console.error("AzerothCMS: item detail unavailable")
     return { status: "unavailable" as const }
+  }
+}
+
+export async function getItemLabelOptions(release: PublishedRelease) {
+  try {
+    return await listReleaseItemLabelOptions(
+      getDb(),
+      release.runId,
+      release.locale
+    )
+  } catch {
+    // Failed or unavailable dictionary options must not change the query scope.
+    console.error("AzerothCMS: item label options unavailable")
+    return { classes: [], qualities: [] }
   }
 }

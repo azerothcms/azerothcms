@@ -11,7 +11,14 @@ import {
   findPublishedItem,
   type RowDataPacket,
 } from "@workspace/database"
-import { locked, current, ingest, publish, message } from "./store.ts"
+import {
+  locked,
+  current,
+  ingest,
+  publish,
+  message,
+  syncLabels,
+} from "./store.ts"
 import { latest, validateBuild, download } from "./wago.ts"
 
 // Conservative first-import floors per catalog; later builds also use the
@@ -33,14 +40,20 @@ async function main() {
   const [command, value, expected, ...extra] = positionals
   if (command === "latest" && !value) return console.log(await latest(product))
   const importing = command === "import" && !expected
+  const labeling = command === "labels" && !value
   const switching =
     command === "publish" &&
     /^\d+$/.test(value ?? "") &&
     /^\d+$/.test(expected ?? "") &&
     !extra.length
-  if (!importing && !switching && !(command === "status" && !value))
+  if (
+    !importing &&
+    !switching &&
+    !labeling &&
+    !(command === "status" && !value)
+  )
     throw new Error(
-      "Usage: latest | import [version] | status | publish <readyId> <expectedCurrentId> [--product <product>]"
+      "Usage: latest | import [version] | status | publish <readyId> <expectedCurrentId> | labels [--product <product>]"
     )
   const { db, pool } = openDatabase()
   try {
@@ -56,6 +69,10 @@ async function main() {
           active: await current(conn, product),
           sample: await findPublishedItem(db, product, DEFAULT_LOCALE, 25),
         })
+        return
+      }
+      if (labeling) {
+        console.log(await syncLabels(conn, download, product))
         return
       }
       await locked(

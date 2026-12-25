@@ -130,6 +130,8 @@ function assertRelease(body, product, previous) {
 }
 
 function assertItemDetail(detail, summary) {
+  assertLabelFields(detail)
+  assertLabelFields(summary)
   for (const key of [
     "id",
     "name",
@@ -137,6 +139,10 @@ function assertItemDetail(detail, summary) {
     "qualityId",
     "baseItemLevel",
     "classId",
+    "subclassId",
+    "className",
+    "subclassName",
+    "qualityName",
   ]) {
     assert.equal(detail[key], summary[key], key)
   }
@@ -171,6 +177,7 @@ assert.deepEqual(
 )
 
 const readyDetails = new Map()
+const readySamples = new Map()
 for (const [product, ready] of publishedProducts) {
   const scope = "product=" + product
   if (!ready) {
@@ -192,6 +199,7 @@ for (const [product, ready] of publishedProducts) {
     assertRelease(detail, product, result)
     assertItemDetail(detail.item, result.items[0])
     readyDetails.set(product, result.runId)
+    readySamples.set(product, detail.item)
   } else {
     await apiError(detailPath, 404, "ITEM_NOT_FOUND", "id")
   }
@@ -388,3 +396,149 @@ assert.ok(
   (await page("/items/0")).visible.includes("\u65e0\u6548\u7684\u7269\u54c1 ID")
 )
 console.log("PASS pagination links, filtered detail, stale and missing states")
+
+const labelFields = [
+  ["qualityName", "qualityId", "品质", "quality"],
+  ["className", "classId", "类别", "classId"],
+  ["subclassName", "subclassId", "子类别", null],
+]
+
+function assertLabelFields(item) {
+  for (const [name, id] of [
+    ["qualityName", "qualityId"],
+    ["className", "classId"],
+    ["subclassName", "subclassId"],
+  ]) {
+    assert.ok(item[id] === null || Number.isInteger(item[id]), id)
+    assert.ok(
+      item[name] === null ||
+        (typeof item[name] === "string" && item[name].trim().length > 0),
+      name
+    )
+    if (item[id] === null) assert.equal(item[name], null, name)
+  }
+}
+
+function decodeHtml(value) {
+  const entities = {
+    "&amp;": "&",
+    "&lt;": "<",
+    "&gt;": ">",
+    "&quot;": '"',
+    "&#x27;": "'",
+  }
+  return value.replace(
+    /&amp;|&lt;|&gt;|&quot;|&#x27;/g,
+    (entity) => entities[entity]
+  )
+}
+
+function filterOptions(html, field) {
+  const select = html.match(
+    new RegExp(
+      '<select\\b[^>]*\\bid="' + field + '"[^>]*>([\\s\\S]*?)</select>'
+    )
+  )
+  if (!select) {
+    const numeric = [...html.matchAll(/<input\b[^>]*>/g)].find(
+      ([tag]) =>
+        tag.includes('id="' + field + '"') && tag.includes('type="number"')
+    )
+    assert.ok(numeric, field + ": numeric fallback")
+    return null
+  }
+  const options = new Map()
+  for (const [, value, text] of select[1].matchAll(
+    /<option\b[^>]*\bvalue="([^"]*)"[^>]*>([\s\S]*?)<\/option>/g
+  ))
+    options.set(value, decodeHtml(text))
+  assert.equal(options.get(""), "不限", field + ": no constraint choice")
+  return options
+}
+
+for (const [product, sample] of readySamples) {
+  const runId = readyDetails.get(product)
+  const scope = "product=" + product + "&runId=" + runId
+  const listing = await page("/items?q=25&" + scope)
+  const detail = await page("/items/25?" + scope)
+  for (const [name, id, label, field] of labelFields) {
+    const text = sample[name] ?? sample[id] ?? "未知"
+    assert.ok(
+      decodeHtml(listing.visible).includes(label + " " + text),
+      product + ": list label or raw ID " + name
+    )
+    const displayed =
+      sample[name] !== null && sample[id] !== null
+        ? sample[name] + "（ID " + sample[id] + "）"
+        : text
+    assert.ok(
+      decodeHtml(detail.visible).includes(label + " ID " + displayed),
+      product + ": detail label or raw ID " + name
+    )
+    if (!field) continue
+    const options = filterOptions(listing.html, field)
+    if (sample[name] !== null) {
+      assert.ok(options, product + ": current-run options " + field)
+      assert.equal(
+        options.get(String(sample[id])),
+        sample[name] + "（ID " + sample[id] + "）"
+      )
+    } else if (options && sample[id] !== null) {
+      assert.equal(
+        options.has(String(sample[id])),
+        false,
+        product + ": no invented label"
+      )
+    }
+  }
+  const otherRun = runId === first.runId ? stale : first.runId
+  const staleList = await page(
+    "/items?q=25&product=" + product + "&runId=" + otherRun
+  )
+  assert.equal(selectedProduct(staleList.html), undefined)
+  assert.equal(
+    filterOptions(staleList.html, "quality"),
+    null,
+    "stale scope cannot expose current-run quality options"
+  )
+  assert.equal(
+    filterOptions(staleList.html, "classId"),
+    null,
+    "stale scope cannot expose current-run class options"
+  )
+  console.log("PASS release label presentation and options", product)
+}
+
+const currentFilters = await page("/items?q=25" + pinned)
+const unknownValues = {}
+for (const field of ["quality", "classId"]) {
+  const options = filterOptions(currentFilters.html, field)
+  let id = 4294967295
+  while (options?.has(String(id))) id--
+  assert.ok(id >= 0)
+  unknownValues[field] = String(id)
+}
+const unknownFilter = await page(
+  "/items?" + new URLSearchParams(unknownValues).toString() + pinned
+)
+for (const field of ["quality", "classId"]) {
+  const unknown = unknownValues[field]
+  const options = filterOptions(unknownFilter.html, field)
+  if (options) {
+    assert.equal(
+      options.get(unknown),
+      "ID " + unknown + "（未映射）",
+      field + ": unknown numeric filter retained"
+    )
+  } else {
+    assert.ok(
+      [...unknownFilter.html.matchAll(/<input\b[^>]*>/g)].some(
+        ([tag]) =>
+          tag.includes('id="' + field + '"') &&
+          tag.includes('value="' + unknown + '"')
+      ),
+      field + ": raw numeric filter retained"
+    )
+  }
+}
+console.log("PASS unknown label numeric fallback")

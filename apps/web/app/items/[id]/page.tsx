@@ -31,6 +31,12 @@ import { parseProduct } from "@/lib/product-query"
 export const metadata: Metadata = { title: "物品详情" }
 export const dynamic = "force-dynamic"
 
+function labelValue(name: string | null, id: number | null) {
+  return name !== null && id !== null
+    ? `${name}（ID ${id}）`
+    : (name ?? id ?? "未知")
+}
+
 export default async function ItemPage({
   params,
   searchParams,
@@ -131,17 +137,19 @@ export default async function ItemPage({
           <Card>
             <CardHeader>
               <CardTitle>物品属性</CardTitle>
-              <CardDescription>当前已发布游戏数据中的原始字段</CardDescription>
+              <CardDescription>
+                当前已发布游戏数据中的原始字段及可用名称
+              </CardDescription>
             </CardHeader>
             <CardContent>
               <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {[
                   ["物品 ID", item.id],
                   ["图标 FileDataID", item.iconFileDataId],
-                  ["品质 ID", item.qualityId],
+                  ["品质 ID", labelValue(item.qualityName, item.qualityId)],
                   ["基础物品等级", item.baseItemLevel],
-                  ["类别 ID", item.classId],
-                  ["子类别 ID", item.subclassId],
+                  ["类别 ID", labelValue(item.className, item.classId)],
+                  ["子类别 ID", labelValue(item.subclassName, item.subclassId)],
                   ["装备栏位 ID", item.inventoryType],
                 ].map(([label, value]) => (
                   <div key={label} className="flex min-w-0 flex-col gap-1">

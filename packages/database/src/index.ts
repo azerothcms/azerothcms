@@ -44,6 +44,7 @@ export {
   findPublishedRelease,
   findReleaseItem,
   listPublishedReleases,
+  listReleaseItemLabelOptions,
   searchReleaseItems,
   type ItemListOptions,
 } from "./items.ts"

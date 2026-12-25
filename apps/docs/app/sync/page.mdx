@@ -106,3 +106,22 @@ https://wago.tools/db2/ItemSparse/csv?build=12.1.7.71586&locale=zhCN
 | wow_classic_era | 1.15.9.71313 | 24,973 | 24,442 | 24,442 | 14 |
 
 经典进度服 61 条名称为空，明确未计入已关联量；正式服批次指针仍为 4。四个独立发布批次合计 309,367 条已关联真实物品；全部发布后的 HTTP 16 项再次通过。上述数据仅在本地数据库验证，生产服务器需独立迁移、导入和发布，不把真实数据库或环境配置随 Git 推送。
+
+## v0.6 分类字典同步（开发计划）
+
+真实 Wago 四个版本已验证 ItemClass、ItemSubClass、GlobalStrings 的 CSV 表头。分类以 ClassID（不是 ID）关联 ClassName_lang；子类以 (ClassID, SubClassID) 关联，VerboseName_lang 非空优先，其次 DisplayName_lang。源中的 (-1) NewItem 哨兵跳过，其他异常负数拒绝。GlobalStrings 使用且仅使用 ITEM_QUALITY0_DESC 至 ITEM_QUALITY8_DESC 精确键，从 TagText_lang 取中文品质名。空名称不伪造，重复语义键、非法数字、过长或无效文本报错。质量九项必须齐全，分类和子类不得出现没有数据的批次。
+
+增加独立字典同步命令，读取已发布的 product、locale 与 ready run 对应的精确 build；四品种使用同一实现但不能混用。下载与解析完成后重新核验发布指针，变更时拒绝提交；原子更新该批字典。真实源差异例如 ClassID=3 在正式服为宝石、怀旧进度服为珠宝、旧版本可能为 Jewelry(OBSOLETE)，原样保留。验收要求真实四版本来源、重复导入幂等、无错误时准确行数，失败不破坏旧字典或 309,367 个已发布物品。装备槽位标签需要权威 InventoryType 交叉映射，图标需要独立 BLP2 解码与缓存，均不属于本阶段。
+
+### 本机验收结果
+
+实际命令：在已迁移数据库上运行 pnpm --filter @workspace/sync start labels --product wow（其余产品替换参数）。四个真实发布批次已按精确 build 同步，分类/子类/品质如下：
+
+| 产品 | 发布批次 | 物品 | 分类 | 子类 | 品质 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| wow | 4 | 176750 | 21 | 178 | 9 |
+| wow_classic | 13 | 88705 | 19 | 126 | 9 |
+| wow_classic_era | 14 | 24442 | 17 | 71 | 9 |
+| wowf | 12 | 19470 | 17 | 99 | 9 |
+
+共 584 条字典标签、309367 条原有物品，批次和物品数量保持不变。ClassID 3 实际分别为宝石、珠宝、Jewelry(OBSOLETE)、Jewelry(OBSOLETE)。隔离 MySQL 同步测试 9/9，包含失败写入原子回滚、发布指针竞争、跨批次隔离和严格解析。生产字典需要单独迁移与补充，不能视为代码推送自动发布。

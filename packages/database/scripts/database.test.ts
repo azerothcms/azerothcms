@@ -2,13 +2,14 @@ import "./env.ts"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { openDatabase } from "../src/index.ts"
 import {
   findPublishedItem,
   findPublishedRelease,
   findReleaseItem,
   listPublishedReleases,
+  listReleaseItemLabelOptions,
   searchReleaseItems,
 } from "../src/items.ts"
 import {
@@ -17,7 +18,16 @@ import {
   isProduct,
   PRODUCTS,
 } from "../src/products.ts"
-import { builds, itemLocales, items, releases, runs } from "../src/schema.ts"
+import {
+  builds,
+  itemClasses,
+  itemLocales,
+  itemQualities,
+  items,
+  itemSubclasses,
+  releases,
+  runs,
+} from "../src/schema.ts"
 
 test("reject invalid configuration before creating a pool", () => {
   assert.throws(() => openDatabase(""), /Missing DATABASE_URL/)
@@ -416,6 +426,9 @@ test("item pagination, combined filters and detail reads stay pinned to their im
           baseItemLevel: 0,
           inventoryType: 0,
           iconFileDataId: 0,
+          className: null,
+          subclassName: null,
+          qualityName: null,
         })
         const baseOnly = await findReleaseItem(tx, runId, locale, 60)
         assert.deepEqual(baseOnly, {
@@ -427,6 +440,9 @@ test("item pagination, combined filters and detail reads stay pinned to their im
           baseItemLevel: null,
           inventoryType: null,
           iconFileDataId: null,
+          className: null,
+          subclassName: null,
+          qualityName: null,
         })
         assert.equal(await findReleaseItem(tx, runId, locale, 999), undefined)
         assert.equal(
@@ -459,6 +475,345 @@ test("item pagination, combined filters and detail reads stay pinned to their im
     )
     assert.deepEqual(
       await db.select().from(builds).where(eq(builds.product, product)),
+      []
+    )
+  } finally {
+    await pool.end()
+  }
+})
+
+test("item dictionaries preserve zero, composite subclass keys, nullable fallbacks and published-run isolation", async () => {
+  const { db, pool } = openDatabase()
+  const locale = "t" + randomUUID().slice(0, 7)
+  const version = "0.0.0." + Date.now().toString()
+  const rollback = new Error("rollback dictionary test data")
+  const hasCode = (code: string) => (error: unknown) =>
+    error instanceof Error &&
+    (error.cause as NodeJS.ErrnoException)?.code === code
+  const duplicate = hasCode("ER_DUP_ENTRY")
+  const wrongParent = hasCode("ER_NO_REFERENCED_ROW_2")
+  try {
+    await assert.rejects(
+      db.transaction(async (tx) => {
+        const addRun = async (product: string, buildVersion: string) => {
+          const [build] = await tx
+            .insert(builds)
+            .values({ product, version: buildVersion })
+          return (
+            await tx
+              .insert(runs)
+              .values({
+                product,
+                locale,
+                buildId: build.insertId,
+                status: "ready",
+              })
+          )[0].insertId
+        }
+        const runId = await addRun("wow", version)
+        const nextRun = await addRun("wow", version + "1")
+        const forever = await addRun("wowf", version)
+        await tx.insert(items).values([
+          { runId, itemId: 10, classId: 0, subclassId: 0, qualityId: 0 },
+          { runId, itemId: 20, classId: 2, subclassId: 0, qualityId: 1 },
+          { runId, itemId: 30, classId: 4, subclassId: 0, qualityId: 1 },
+          { runId, itemId: 40, classId: 9, subclassId: 7, qualityId: 8 },
+          { runId, itemId: 50, classId: 2, subclassId: 1, qualityId: 0 },
+          { runId, itemId: 60 },
+          {
+            runId: nextRun,
+            itemId: 10,
+            classId: 0,
+            subclassId: 0,
+            qualityId: 0,
+          },
+          {
+            runId: forever,
+            itemId: 10,
+            classId: 0,
+            subclassId: 0,
+            qualityId: 0,
+          },
+        ])
+        await tx.insert(itemLocales).values([
+          { runId, itemId: 10, locale, name: "Zero item" },
+          { runId, itemId: 20, locale, name: "Weapon item" },
+          { runId, itemId: 30, locale, name: "Armor item" },
+          { runId, itemId: 40, locale, name: "No dictionary item" },
+          { runId: nextRun, itemId: 10, locale, name: "Next build item" },
+          { runId: forever, itemId: 10, locale, name: "Forever item" },
+        ])
+        await tx.insert(releases).values([
+          { product: "wow", locale, runId },
+          { product: "wowf", locale, runId: forever },
+        ])
+        const classZero = { runId, locale, classId: 0, name: "Zero class" }
+        const subclassZero = {
+          runId,
+          locale,
+          classId: 0,
+          subclassId: 0,
+          name: "Zero subclass",
+        }
+        const qualityZero = { runId, locale, qualityId: 0, name: "Poor" }
+        await tx
+          .insert(itemClasses)
+          .values([
+            { runId, locale, classId: 4, name: "Armor" },
+            classZero,
+            { runId, locale, classId: 2, name: "Weapon" },
+          ])
+        await tx
+          .insert(itemSubclasses)
+          .values([
+            { runId, locale, classId: 2, subclassId: 0, name: "One-hand axe" },
+            subclassZero,
+            { runId, locale, classId: 4, subclassId: 0, name: "Misc armor" },
+          ])
+        await tx
+          .insert(itemQualities)
+          .values([
+            { runId, locale, qualityId: 1, name: "Common" },
+            qualityZero,
+          ])
+        await assert.rejects(
+          tx.insert(itemClasses).values(classZero).execute(),
+          duplicate
+        )
+        await assert.rejects(
+          tx.insert(itemSubclasses).values(subclassZero).execute(),
+          duplicate
+        )
+        await assert.rejects(
+          tx.insert(itemQualities).values(qualityZero).execute(),
+          duplicate
+        )
+        await assert.rejects(
+          tx
+            .insert(itemClasses)
+            .values({ ...classZero, locale: "enUS" })
+            .execute(),
+          wrongParent
+        )
+        await assert.rejects(
+          tx
+            .insert(itemSubclasses)
+            .values({ ...subclassZero, locale: "enUS" })
+            .execute(),
+          wrongParent
+        )
+        await assert.rejects(
+          tx
+            .insert(itemQualities)
+            .values({ ...qualityZero, locale: "enUS" })
+            .execute(),
+          wrongParent
+        )
+        const labels = (
+          item:
+            | {
+                className: string | null
+                subclassName: string | null
+                qualityName: string | null
+              }
+            | undefined
+        ) => item && [item.className, item.subclassName, item.qualityName]
+        const options = () => listReleaseItemLabelOptions(tx, runId, locale)
+        const expectedOptions = {
+          classes: [
+            { id: 0, name: "Zero class" },
+            { id: 2, name: "Weapon" },
+            { id: 4, name: "Armor" },
+          ],
+          qualities: [
+            { id: 0, name: "Poor" },
+            { id: 1, name: "Common" },
+          ],
+        }
+        assert.deepEqual(await options(), expectedOptions)
+        assert.deepEqual(
+          await listReleaseItemLabelOptions(tx, nextRun, locale),
+          { classes: [], qualities: [] }
+        )
+        assert.deepEqual(await listReleaseItemLabelOptions(tx, runId, "enUS"), {
+          classes: [],
+          qualities: [],
+        })
+        assert.deepEqual(
+          labels(await findReleaseItem(tx, nextRun, locale, 10)),
+          [null, null, null]
+        )
+        assert.deepEqual(labels(await findReleaseItem(tx, runId, "enUS", 10)), [
+          null,
+          null,
+          null,
+        ])
+        for (const [id, expected] of [
+          [10, ["Zero class", "Zero subclass", "Poor"]],
+          [20, ["Weapon", "One-hand axe", "Common"]],
+          [30, ["Armor", "Misc armor", "Common"]],
+          [40, [null, null, null]],
+          [50, ["Weapon", null, "Poor"]],
+          [60, [null, null, null]],
+        ] as const) {
+          assert.deepEqual(
+            labels(await findReleaseItem(tx, runId, locale, id)),
+            expected
+          )
+          assert.deepEqual(
+            labels(
+              (await searchReleaseItems(tx, runId, locale, String(id)))[0]
+            ),
+            expected
+          )
+        }
+        const zero = await findReleaseItem(tx, runId, locale, 10)
+        assert.deepEqual(
+          [zero?.classId, zero?.subclassId, zero?.qualityId],
+          [0, 0, 0]
+        )
+        const missing = await findReleaseItem(tx, runId, locale, 40)
+        assert.deepEqual(
+          [missing?.classId, missing?.subclassId, missing?.qualityId],
+          [9, 7, 8]
+        )
+        assert.equal((await findReleaseItem(tx, runId, locale, 50))?.name, null)
+        assert.deepEqual(
+          (
+            await searchReleaseItems(tx, runId, locale, "", {
+              page: 1,
+              pageSize: 2,
+            })
+          ).map((row) => row.id),
+          [10, 20, 30]
+        )
+        assert.deepEqual(
+          (
+            await searchReleaseItems(tx, runId, locale, "", {
+              page: 2,
+              pageSize: 2,
+            })
+          ).map((row) => row.id),
+          [30, 40, 50]
+        )
+        assert.deepEqual(
+          (
+            await searchReleaseItems(tx, runId, locale, "", {
+              quality: 0,
+              classId: 0,
+            })
+          ).map((row) => row.id),
+          [10]
+        )
+        assert.deepEqual(
+          labels(await findPublishedItem(tx, "wow", locale, 10)),
+          ["Zero class", "Zero subclass", "Poor"]
+        )
+        for (const [target, prefix] of [
+          [nextRun, "Next"],
+          [forever, "Forever"],
+        ] as const) {
+          await tx
+            .insert(itemClasses)
+            .values({ ...classZero, runId: target, name: prefix + " class" })
+          await tx
+            .insert(itemSubclasses)
+            .values({
+              ...subclassZero,
+              runId: target,
+              name: prefix + " subclass",
+            })
+          await tx
+            .insert(itemQualities)
+            .values({
+              ...qualityZero,
+              runId: target,
+              name: prefix + " quality",
+            })
+          assert.deepEqual(
+            labels(await findReleaseItem(tx, target, locale, 10)),
+            [prefix + " class", prefix + " subclass", prefix + " quality"]
+          )
+        }
+        assert.deepEqual(
+          labels(await findPublishedItem(tx, "wowf", locale, 10)),
+          ["Forever class", "Forever subclass", "Forever quality"]
+        )
+        // A failed replacement after deleting the previous labels must restore
+        // all three tables together, leaving item data and release pointer intact.
+        await assert.rejects(
+          tx.transaction(async (replacement) => {
+            await replacement
+              .delete(itemClasses)
+              .where(
+                and(
+                  eq(itemClasses.runId, runId),
+                  eq(itemClasses.locale, locale)
+                )
+              )
+            await replacement
+              .delete(itemSubclasses)
+              .where(
+                and(
+                  eq(itemSubclasses.runId, runId),
+                  eq(itemSubclasses.locale, locale)
+                )
+              )
+            await replacement
+              .delete(itemQualities)
+              .where(
+                and(
+                  eq(itemQualities.runId, runId),
+                  eq(itemQualities.locale, locale)
+                )
+              )
+            await replacement
+              .insert(itemClasses)
+              .values({ ...classZero, name: "Changed class" })
+            await replacement
+              .insert(itemSubclasses)
+              .values({ ...subclassZero, name: "Changed subclass" })
+            await replacement
+              .insert(itemQualities)
+              .values([qualityZero, qualityZero])
+          }),
+          duplicate
+        )
+        assert.deepEqual(await options(), expectedOptions)
+        assert.deepEqual(labels(await findReleaseItem(tx, runId, locale, 10)), [
+          "Zero class",
+          "Zero subclass",
+          "Poor",
+        ])
+        assert.equal(
+          (await findPublishedRelease(tx, "wow", locale))?.runId,
+          runId
+        )
+        await tx
+          .update(releases)
+          .set({ runId: nextRun })
+          .where(and(eq(releases.product, "wow"), eq(releases.locale, locale)))
+        assert.deepEqual(
+          labels(await findPublishedItem(tx, "wow", locale, 10)),
+          ["Next class", "Next subclass", "Next quality"]
+        )
+        assert.deepEqual(
+          labels(await findPublishedItem(tx, "wowf", locale, 10)),
+          ["Forever class", "Forever subclass", "Forever quality"]
+        )
+        assert.deepEqual(labels(await findReleaseItem(tx, runId, locale, 10)), [
+          "Zero class",
+          "Zero subclass",
+          "Poor",
+        ])
+        assert.deepEqual(await options(), expectedOptions)
+        throw rollback
+      }),
+      (err) => err === rollback
+    )
+    assert.deepEqual(await listPublishedReleases(db, locale), [])
+    assert.deepEqual(
+      await db.select().from(builds).where(eq(builds.version, version)),
       []
     )
   } finally {

@@ -9,7 +9,8 @@ import {
   type Product,
 } from "@workspace/database/products"
 import { collect, type Item, type Source } from "./parse.ts"
-import { versionOf } from "./wago.ts"
+import { collectLabels, type LabelSource } from "./labels.ts"
+import { versionOf, type LabelTable } from "./wago.ts"
 
 const scope = "product=? AND locale=?"
 export async function current(
@@ -184,4 +185,103 @@ export async function publish(
     await conn.rollback()
     throw error
   }
+}
+
+async function publishedRun(
+  conn: PoolConnection,
+  product: Product,
+  forUpdate = false
+) {
+  const [rows] = await conn.execute<RowDataPacket[]>(
+    "SELECT p.run_id,b.version FROM game_releases p JOIN sync_runs r ON r.id=p.run_id AND r.product=p.product AND r.locale=p.locale JOIN game_builds b ON b.id=r.build_id AND b.product=p.product WHERE p.product=? AND p.locale=? AND r.status='ready'" +
+      (forUpdate ? " FOR UPDATE" : ""),
+    [product, DEFAULT_LOCALE]
+  )
+  const row = rows[0]
+  return row
+    ? { runId: Number(row.run_id), version: versionOf(row.version) }
+    : undefined
+}
+
+// Refresh only the dictionary sidecar for a published immutable item run.
+// Downloads and parsing finish before the transaction; a failed refresh keeps
+// all three previous dictionaries intact and never changes a release pointer.
+export async function syncLabels(
+  conn: PoolConnection,
+  source: (table: LabelTable, version: string) => ReturnType<LabelSource>,
+  product: Product = DEFAULT_PRODUCT
+) {
+  return locked(
+    conn,
+    async () => {
+      const release = await publishedRun(conn, product)
+      if (!release) throw new Error("No ready published release")
+      const labels = await collectLabels((table) =>
+        source(table, release.version)
+      )
+      await conn.beginTransaction()
+      try {
+        const active = await publishedRun(conn, product, true)
+        if (
+          !active ||
+          active.runId !== release.runId ||
+          active.version !== release.version
+        )
+          throw new Error("Active release changed during label sync")
+        const scope = [release.runId, DEFAULT_LOCALE]
+        const groups = [
+          {
+            table: "game_item_classes",
+            columns: "class_id,name",
+            rows: labels.classes.map((row) => [row.classId, row.name]),
+          },
+          {
+            table: "game_item_subclasses",
+            columns: "class_id,subclass_id,name",
+            rows: labels.subclasses.map((row) => [
+              row.classId,
+              row.subclassId,
+              row.name,
+            ]),
+          },
+          {
+            table: "game_item_qualities",
+            columns: "quality_id,name",
+            rows: labels.qualities.map((row) => [row.qualityId, row.name]),
+          },
+        ]
+        for (const { table, columns, rows } of groups) {
+          await conn.execute(
+            `DELETE FROM ${table} WHERE run_id=? AND locale=?`,
+            scope
+          )
+          for (let offset = 0; offset < rows.length; offset += 1000) {
+            const batch = rows
+              .slice(offset, offset + 1000)
+              .map((row) => [...scope, ...row])
+            const placeholders = batch
+              .map((row) => "(" + row.map(() => "?").join(",") + ")")
+              .join(",")
+            await conn.execute(
+              `INSERT INTO ${table} (run_id,locale,${columns}) VALUES ${placeholders}`,
+              batch.flat()
+            )
+          }
+        }
+        await conn.commit()
+        return {
+          product,
+          locale: DEFAULT_LOCALE,
+          ...release,
+          classes: labels.classes.length,
+          subclasses: labels.subclasses.length,
+          qualities: labels.qualities.length,
+        }
+      } catch (error) {
+        await conn.rollback()
+        throw error
+      }
+    },
+    product
+  )
 }

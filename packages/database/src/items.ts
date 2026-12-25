@@ -1,6 +1,55 @@
 import { and, asc, eq, sql } from "drizzle-orm"
 import type { MySql2Database } from "drizzle-orm/mysql2"
-import { builds, itemLocales, items, releases, runs } from "./schema.ts"
+import {
+  builds,
+  itemClasses,
+  itemLocales,
+  itemQualities,
+  items,
+  itemSubclasses,
+  releases,
+  runs,
+} from "./schema.ts"
+
+const itemListFields = {
+  id: items.itemId,
+  name: itemLocales.name,
+  iconFileDataId: items.iconFileDataId,
+  qualityId: items.qualityId,
+  baseItemLevel: items.baseItemLevel,
+  classId: items.classId,
+  subclassId: items.subclassId,
+  className: itemClasses.name,
+  subclassName: itemSubclasses.name,
+  qualityName: itemQualities.name,
+}
+const itemDetailFields = {
+  ...itemListFields,
+  inventoryType: items.inventoryType,
+}
+
+// Match optional labels to the exact item run and requested locale. In
+// particular, subclass IDs are meaningful only together with their class.
+function labelConditions(locale: string) {
+  return {
+    classes: and(
+      eq(itemClasses.runId, items.runId),
+      eq(itemClasses.locale, locale),
+      eq(itemClasses.classId, items.classId)
+    ),
+    subclasses: and(
+      eq(itemSubclasses.runId, items.runId),
+      eq(itemSubclasses.locale, locale),
+      eq(itemSubclasses.classId, items.classId),
+      eq(itemSubclasses.subclassId, items.subclassId)
+    ),
+    qualities: and(
+      eq(itemQualities.runId, items.runId),
+      eq(itemQualities.locale, locale),
+      eq(itemQualities.qualityId, items.qualityId)
+    ),
+  }
+}
 
 // Read the release and its item in one statement so a publish cannot mix batches.
 export async function findPublishedItem(
@@ -9,19 +58,9 @@ export async function findPublishedItem(
   locale: string,
   id: number
 ) {
+  const labels = labelConditions(locale)
   const [row] = await db
-    .select({
-      version: builds.version,
-      runId: runs.id,
-      id: items.itemId,
-      name: itemLocales.name,
-      iconFileDataId: items.iconFileDataId,
-      qualityId: items.qualityId,
-      baseItemLevel: items.baseItemLevel,
-      classId: items.classId,
-      subclassId: items.subclassId,
-      inventoryType: items.inventoryType,
-    })
+    .select({ version: builds.version, runId: runs.id, ...itemDetailFields })
     .from(releases)
     .innerJoin(runs, eq(runs.id, releases.runId))
     .innerJoin(builds, eq(builds.id, runs.buildId))
@@ -34,6 +73,9 @@ export async function findPublishedItem(
         eq(itemLocales.locale, releases.locale)
       )
     )
+    .leftJoin(itemClasses, labels.classes)
+    .leftJoin(itemSubclasses, labels.subclasses)
+    .leftJoin(itemQualities, labels.qualities)
     .where(
       and(
         eq(releases.product, product),
@@ -131,15 +173,9 @@ export async function searchReleaseItems(
     : query
       ? sql`${itemLocales.name} LIKE ${prefix} ESCAPE '!'`
       : undefined
+  const labels = labelConditions(locale)
   return db
-    .select({
-      id: items.itemId,
-      name: itemLocales.name,
-      iconFileDataId: items.iconFileDataId,
-      qualityId: items.qualityId,
-      baseItemLevel: items.baseItemLevel,
-      classId: items.classId,
-    })
+    .select(itemListFields)
     .from(items)
     .leftJoin(
       itemLocales,
@@ -149,6 +185,9 @@ export async function searchReleaseItems(
         eq(itemLocales.locale, locale)
       )
     )
+    .leftJoin(itemClasses, labels.classes)
+    .leftJoin(itemSubclasses, labels.subclasses)
+    .leftJoin(itemQualities, labels.qualities)
     .where(
       and(
         eq(items.runId, runId),
@@ -170,17 +209,9 @@ export async function findReleaseItem(
   id: number
 ) {
   if (!Number.isInteger(id) || id < 1 || id > 0xffffffff) return undefined
+  const labels = labelConditions(locale)
   const [row] = await db
-    .select({
-      id: items.itemId,
-      name: itemLocales.name,
-      iconFileDataId: items.iconFileDataId,
-      qualityId: items.qualityId,
-      baseItemLevel: items.baseItemLevel,
-      classId: items.classId,
-      subclassId: items.subclassId,
-      inventoryType: items.inventoryType,
-    })
+    .select(itemDetailFields)
     .from(items)
     .leftJoin(
       itemLocales,
@@ -190,7 +221,48 @@ export async function findReleaseItem(
         eq(itemLocales.locale, locale)
       )
     )
+    .leftJoin(itemClasses, labels.classes)
+    .leftJoin(itemSubclasses, labels.subclasses)
+    .leftJoin(itemQualities, labels.qualities)
     .where(and(eq(items.runId, runId), eq(items.itemId, id)))
     .limit(1)
   return row
+}
+
+// Read both option sets in one statement, so a dictionary replacement cannot
+// expose a mixture of old and new class/quality labels to the filter controls.
+export async function listReleaseItemLabelOptions(
+  db: MySql2Database,
+  runId: number,
+  locale: string
+) {
+  const rows = await db
+    .select({
+      kind: sql<"class" | "quality">`'class'`,
+      id: itemClasses.classId,
+      name: itemClasses.name,
+    })
+    .from(itemClasses)
+    .where(and(eq(itemClasses.runId, runId), eq(itemClasses.locale, locale)))
+    .unionAll(
+      db
+        .select({
+          kind: sql<"class" | "quality">`'quality'`,
+          id: itemQualities.qualityId,
+          name: itemQualities.name,
+        })
+        .from(itemQualities)
+        .where(
+          and(eq(itemQualities.runId, runId), eq(itemQualities.locale, locale))
+        )
+    )
+  rows.sort((a, b) => a.id - b.id)
+  return {
+    classes: rows
+      .filter((row) => row.kind === "class")
+      .map(({ id, name }) => ({ id, name })),
+    qualities: rows
+      .filter((row) => row.kind === "quality")
+      .map(({ id, name }) => ({ id, name })),
+  }
 }

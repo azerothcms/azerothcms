@@ -106,3 +106,9 @@ Badge、Separator、Alert、Empty 及其依赖；复用已有 Button，保留公
 - 数据库隔离 5/5、查询参数与 URL 测试 5/5，生产 HTTP 冒烟 45 个 API 请求通过；真实四产品列表、ID25 详情、0 筛选、NULL 字段、字面 SQL 通配符、分页稳定、跨产品批次与失效批次均验证。额外以随机命名空库及不可达回环端口独立启动生产预览，实际验证 503 DATA_NOT_READY 与 SERVICE_UNAVAILABLE，响应均 no-store，随后删除测试库。
 - Web 与 Docs 生产构建、Web 与 Database TypeScript、Web ESLint、Git diff 校验通过；Chromium 1440px 桌面和 390px 移动端实测时光服连续 5+5 页不重复、组合筛选重置页码、搜索保留筛选、详情返回保留 product/runId/page、版本变化后刷新，移动端无横向溢出。截图仅保存在本地忽略构建目录。
 - shadcn 官方 Native Select 与 Pagination 安装预览因 registry 网络超时未引入，本阶段使用已安装 Field、Input、Button、Card、Alert 及语义化导航链接，未增加依赖或重复实现基础组件。后续结合真实类别/品质字典替换 ID 输入，不假定各产品枚举含义一致。图标、Tooltip、更多数据表待后续验证。
+
+## v0.6 物品分类、子类、品质展示（开发计划）
+
+物品详情与列表读取同一 release/run 下的字典。现有分页、过滤、产品切换和 API 状态语义不变；过滤仍使用数字 ID，现有 API 字段保持兼容，可追加 nullable className、subclassName、qualityName。显示真实标签，未知标签以对应数字或缺失状态兜底，不从其他产品、批次或语言补齐。分类筛选选项来自该批真实字典，避免固定的正式服分类列表；品质筛选保留当前筛选语义。优先使用现有 shadcn/ui 组件与布局。验收使用四版本真实 ID25、分类差异、缺失字典、零值、不同批次隔离和分页过滤回归，保留现有桌面及移动端验证。
+
+真实四版本验收：Web 生产构建、TypeScript、ESLint、完整 HTTP 冒烟用例与 Chromium 1440px / 390px 窗口均通过。逐个核对 ID25 的列表和详情标签，分类 3 保留四版真实原名，品质 0 可筛选，缺失字典回退数值，旧 run 不展示新批次筛选选项；移动端列表与详情无横向溢出。

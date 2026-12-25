@@ -29,7 +29,7 @@ import {
 } from "@/components/item-list-navigation"
 import { ItemSearch } from "@/components/item-search"
 import { ProductNavigation } from "@/components/product-navigation"
-import { getReleases, searchItems } from "@/lib/game-data"
+import { getItemLabelOptions, getReleases, searchItems } from "@/lib/game-data"
 import { itemDetailHref, parseItemList } from "@/lib/item-query"
 import { parseProduct } from "@/lib/product-query"
 import { parseSearchQuery } from "@/lib/search-query"
@@ -64,6 +64,11 @@ export default async function ItemsPage({
           classId: input.classId,
         })
       : null
+
+  const labels =
+    release && !stale
+      ? await getItemLabelOptions(release)
+      : { classes: [], qualities: [] }
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
@@ -109,6 +114,8 @@ export default async function ItemsPage({
             quality={input.valid ? input.quality : undefined}
             classId={input.valid ? input.classId : undefined}
             pageSize={input.valid ? input.pageSize : 20}
+            qualityOptions={labels.qualities}
+            classOptions={labels.classes}
             invalidField={!input.valid ? input.field : undefined}
           />
         </div>
@@ -182,11 +189,23 @@ export default async function ItemsPage({
                     <Badge variant="secondary">
                       等级 {item.baseItemLevel ?? "未知"}
                     </Badge>
-                    <Badge variant="outline">
-                      品质 {item.qualityId ?? "未知"}
+                    <Badge
+                      variant="outline"
+                      className="h-auto min-h-5 max-w-full break-words whitespace-normal"
+                    >
+                      品质 {item.qualityName ?? item.qualityId ?? "未知"}
                     </Badge>
-                    <Badge variant="outline">
-                      类别 {item.classId ?? "未知"}
+                    <Badge
+                      variant="outline"
+                      className="h-auto min-h-5 max-w-full break-words whitespace-normal"
+                    >
+                      类别 {item.className ?? item.classId ?? "未知"}
+                    </Badge>
+                    <Badge
+                      variant="outline"
+                      className="h-auto min-h-5 max-w-full break-words whitespace-normal"
+                    >
+                      子类别 {item.subclassName ?? item.subclassId ?? "未知"}
                     </Badge>
                   </CardContent>
                 </Card>
