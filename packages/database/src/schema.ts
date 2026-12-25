@@ -53,6 +53,7 @@ export const runs = mysqlTable(
     }),
     unique("run_identity").on(t.id, t.locale, t.product),
     unique("run_locale").on(t.id, t.locale),
+    unique("run_build_identity").on(t.id, t.locale, t.product, t.buildId),
   ]
 )
 
@@ -246,6 +247,25 @@ export const releases = mysqlTable(
       name: "release_run",
       columns: [t.runId, t.locale, t.product],
       foreignColumns: [runs.id, runs.locale, runs.product],
+    }),
+  ]
+)
+
+// Historical visibility is independent of the default release pointer.
+export const buildReleases = mysqlTable(
+  "game_build_releases",
+  {
+    product: product(),
+    locale: locale(),
+    buildId: uint("build_id").notNull(),
+    runId: uint("run_id").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.product, t.locale, t.buildId] }),
+    foreignKey({
+      name: "build_release_run",
+      columns: [t.runId, t.locale, t.product, t.buildId],
+      foreignColumns: [runs.id, runs.locale, runs.product, runs.buildId],
     }),
   ]
 )

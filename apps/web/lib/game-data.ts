@@ -2,6 +2,8 @@ import "server-only"
 
 import {
   findReleaseItem,
+  findPublishedBuild,
+  listPublishedBuilds,
   listReleaseItemLabelOptions,
   listPublishedReleases,
   openDatabase,
@@ -13,6 +15,8 @@ import {
   isProduct,
   type Product,
 } from "@workspace/database/products"
+
+import { isFullBuild, compareBuilds, resolveBuild } from "./build-query"
 
 let database: ReturnType<typeof openDatabase> | undefined
 
@@ -95,5 +99,70 @@ export async function getItemLabelOptions(release: PublishedRelease) {
     // Failed or unavailable dictionary options must not change the query scope.
     console.error("AzerothCMS: item label options unavailable")
     return { classes: [], qualities: [] }
+  }
+}
+
+export async function getBuilds(product: Product) {
+  try {
+    const rows = await listPublishedBuilds(getDb(), product, DEFAULT_LOCALE)
+    const releases: PublishedRelease[] = rows
+      .filter(
+        (row) =>
+          row.product === product &&
+          row.locale === DEFAULT_LOCALE &&
+          isFullBuild(row.version)
+      )
+      .map((row) => ({ ...row, product }))
+      .sort((a, b) => compareBuilds(b.version, a.version))
+    return { status: "ready" as const, releases }
+  } catch {
+    console.error("AzerothCMS: published builds unavailable")
+    return { status: "unavailable" as const, releases: [] }
+  }
+}
+
+export async function getBuild(product: Product, build: string) {
+  try {
+    if (!isFullBuild(build)) {
+      const catalog = await getBuilds(product)
+      if (catalog.status === "unavailable")
+        return { status: "unavailable" as const }
+      return resolveBuild(build, catalog.releases)
+    }
+    const row = await findPublishedBuild(
+      getDb(),
+      product,
+      DEFAULT_LOCALE,
+      build
+    )
+    if (
+      !row ||
+      row.product !== product ||
+      row.locale !== DEFAULT_LOCALE ||
+      row.version !== build
+    )
+      return { status: "not-published" as const }
+    return { status: "ready" as const, release: { ...row, product } }
+  } catch {
+    console.error("AzerothCMS: published build unavailable")
+    return { status: "unavailable" as const }
+  }
+}
+
+export async function getCatalog(product: Product, build?: string) {
+  if (!build) {
+    const catalog = await getReleases()
+    return {
+      ...catalog,
+      release: catalog.releases.find((row) => row.product === product),
+    }
+  }
+  const selected = await getBuild(product, build)
+  return {
+    status:
+      selected.status === "unavailable"
+        ? ("unavailable" as const)
+        : ("ready" as const),
+    release: selected.status === "ready" ? selected.release : undefined,
   }
 }

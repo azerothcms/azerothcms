@@ -16,12 +16,12 @@ export function VersionChangedAlert({ input }: { input: ListInput }) {
       <CircleAlert />
       <AlertTitle>游戏版本已变更</AlertTitle>
       <AlertDescription className="flex flex-col items-start gap-2">
-        当前发布批次已更新。刷新后将从新版本的第一页开始查询，原搜索条件会保留。
+        所选版本的发布批次已更新。刷新后从该版本第一页重新查询，原搜索条件会保留。
         <Link
           href={itemListHref({ ...input, page: 1, runId: undefined })}
           className={buttonVariants({ variant: "outline", size: "sm" })}
         >
-          刷新当前版本
+          刷新所选版本
         </Link>
       </AlertDescription>
     </Alert>

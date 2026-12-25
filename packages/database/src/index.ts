@@ -40,9 +40,11 @@ export function openDatabase(url = process.env.DATABASE_URL) {
   return { db: drizzle(pool), pool }
 }
 export {
+  findPublishedBuild,
   findPublishedItem,
   findPublishedRelease,
   findReleaseItem,
+  listPublishedBuilds,
   listPublishedReleases,
   listReleaseItemLabelOptions,
   searchReleaseItems,

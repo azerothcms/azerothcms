@@ -6,12 +6,12 @@ export const metadata = { title: "物品查询接口" }
 
 ## 列表与搜索
 
-`GET /api/items` 读取四个产品之一的已发布简体中文数据。product 默认 wow，locale 仅支持 zhCN，未发布产品不会回退到正式服。
+`GET /api/items` 仅读取无限服已正式发布的简体中文数据。product 默认 wowf，允许显式 wowf；其他产品全部 400 INVALID_ARGUMENT。locale 仅支持 zhCN。可选 build 为完整四段版本或唯一短 Build 编号；不传 build 时查询当前发布。
 
 - `q` 去除首尾空白后最多 80 个字符。空值浏览列表，纯十进制数字按正整数 ID 精确匹配，其余文本按名称前缀查询。将 SQL 通配符作为普通输入处理。
 - `quality` 和 `classId` 可选，均为非负整数。多个条件同时生效。品质 `0` 是有效条件。
 - `page` 从 1 开始，`pageSize` 默认 20，上限 100。先按 ID 升序稳定排序，再分页。多读一行判断 `hasMore`。
-- 首次响应带回 `runId`，翻页时可传回相同 `runId`。如果它不再是当前批次，返回 `409 VERSION_CHANGED`，页面刷新至第一页。
+- 首次响应带回 `runId`，翻页时可传回相同 `runId`。如果它不再是所选 Build 的正式发布批次，返回 `409 VERSION_CHANGED`，页面刷新至第一页。
 
 ```http
 GET /api/items?q=25&page=1&pageSize=20
@@ -19,9 +19,9 @@ GET /api/items?q=25&page=1&pageSize=20
 
 ```json
 {
-  "product": "wow",
+  "product": "wowf",
   "locale": "zhCN",
-  "version": "12.1.7.71586",
+  "version": "1.60.1.71619",
   "runId": "101",
   "page": 1,
   "pageSize": 20,
@@ -38,9 +38,9 @@ GET /api/items?q=25&page=1&pageSize=20
 
 ```json
 {
-  "product": "wow",
+  "product": "wowf",
   "locale": "zhCN",
-  "version": "12.1.7.71586",
+  "version": "1.60.1.71619",
   "runId": "101",
   "item": {
     "id": 25,
@@ -74,32 +74,10 @@ GET /api/items?q=25&page=1&pageSize=20
 
 查询层要限制输入长度与数值范围，使用参数化查询和固定排序字段。先用[验收用例](/testing)验证空结果、异常与批次切换，再决定是否增加缓存。
 
+## 固定 Build 与兼容
 
-## v0.5.0 物品目录完整查询
-
-目标：使用已发布的四个真实产品批次，提供可分页和组合筛选的物品列表、独立详情页及公开 HTTP 查询 API。仍只读取 `zhCN` 当前发布批次；本阶段不添加数据库表或迁移，不改变同步和发布流程。
-
-- 列表及 API：`/items`、`GET /api/items`，共同解析 `product`、`q`、`quality`、`classId`、`page`、`pageSize`、`runId`。默认产品 wow、语言 zhCN、页码 1、每页 20；page 1–10000，pageSize 1–100，quality/classId 0–4294967295；非负十进制整数，不允许重复参数、空数值、科学计数法或负数。API 可显式提供 locale=zhCN，其余语言拒绝。名称沿用 80 字符前缀和字面通配符查询，数字为精确非零 uint32 ID。筛选条件同时成立，按 ID 升序、偏移分页，额外查询一条得到 hasMore，不执行全量计数。
-- 版本隔离：从真实发布目录查 product，固定 runId 与 locale 读同一不可变批次。可选 runId 是正整数的十进制字符串；若不等于当前发布指针则 API 409 VERSION_CHANGED，页面显式提示刷新当前版本。分页链接保留 runId、产品、查询及筛选；更改搜索/筛选或产品后重置页码及 runId。任何非法产品或未发布批次不得回退到正式服。详情不从别的产品补齐。
-- 详情：`/items/[id]`、`GET /api/items/[id]`，返回当前批次中 ID、名称、图标 FileDataID、品质、物品等级、类别、子类别、装备位。允许缺失名称，显示物品 #ID；空值显示未知，0 必须保持有效。暂无可靠图标 URL 或其他属性不虚构。详情页保留有效查询及分页的返回链接。所有 API 响应不缓存，成功含 product、locale、version、runId 字符串；列表含 page、pageSize、hasMore、items；详情含 item；失败用结构化 error code/field/message，400、404、409、503 对应前述规范。
-- 组件：优先复用安装的 shadcn Field、InputGroup、Button、Badge、Card、Alert、Empty；分页与筛选检查 shadcn 官方 Pagination、Native Select 或已有组件，只有缺失组件才 dry-run 安装；不引入新业务框架。页面保持键盘可访问、桌面及 390px 移动端无横向溢出。
-- 验收：数据库临时事务测试分页稳定性、筛选 0、跨产品同 ID、NULL、查不到、版本不匹配；参数单元测试覆盖越界、重复、默认值；HTTP 真实接口验证 200/400/404/409，真实四产品查询、组合筛选、页间不重复、详情字段一致、无数据库时候 503 不暴露凭据。Web/Docs 构建、数据库/同步测试、TypeScript、lint 与真实浏览器截图全部通过后提交推送。首次生产 prepare 独立进行，上传完成前不推进 Git 主分支。
-
-
-### v0.5.0 实际验收
-
-- 数据库隔离 5/5、查询参数与 URL 测试 5/5，生产 HTTP 冒烟 45 个 API 请求通过；真实四产品列表、ID25 详情、0 筛选、NULL 字段、字面 SQL 通配符、分页稳定、跨产品批次与失效批次均验证。额外以随机命名空库及不可达回环端口独立启动生产预览，实际验证 503 DATA_NOT_READY 与 SERVICE_UNAVAILABLE，响应均 no-store，随后删除测试库。
-- Web 与 Docs 生产构建、Web 与 Database TypeScript、Web ESLint、Git diff 校验通过；Chromium 1440px 桌面和 390px 移动端实测无限服连续 5+5 页不重复、组合筛选重置页码、搜索保留筛选、详情返回保留 product/runId/page、版本变化后刷新，移动端无横向溢出。截图仅保存在本地忽略构建目录。
-- shadcn 官方 Native Select 与 Pagination 安装预览因 registry 网络超时未引入，本阶段使用已安装 Field、Input、Button、Card、Alert 及语义化导航链接，未增加依赖或重复实现基础组件。后续结合真实类别/品质字典替换 ID 输入，不假定各产品枚举含义一致。图标、Tooltip、更多数据表待后续验证。
-
-## v0.6 / v0.7 向后兼容字段
-
-物品列表与详情均追加可空 className、subclassName、qualityName 和 subclassId，原始数值仍保留。详情响应额外包含 details 对象或 null；没有详情侧表记录时返回 null，否则对象的每个字段可为 null。列表不携带详情和说明。details 包含 requiredLevel、stackable、maxCount、buyPrice、sellPrice、vendorStackCount、maxDurability、itemDelay、description。基础价格保留铜币数值，攻击间隔以毫秒为单位，说明为空字符串代表源数据未提供，null 代表未知。既有 HTTP 状态、runId 和过滤语义保持不变。
-
-## v0.9 规范网站 URL
-
-网站页面链接使用产品路径，如 /classic/items、/classic/items/25；现有 HTTP JSON API 仍使用 /api/items?product=wow_classic 与 /api/items/25?product=wow_classic 保持向后兼容。筛选、分页、runId、异常状态语义不变。
-
-## v0.10 装备详情兼容扩展
-
-详情已发布记录新增 inventoryTypeName（nullable），details 保持原字段并增加 bonding、bindingName、damageType、damageRanges。damageRanges 为五对 min/max（每端可空），无直接源全部空时返回 null；合法原始逆序及单端缺失不会修正，页面不以此推算伤害。列表原 API 不额外查询新增详情；既有 product/runId 等语义与错误码不变。
+- /forever、/forever/items、/forever/items/25 是默认当前版路径；固定 /forever/1.60.1.71619/items/25 查询该 Build。短编号只有已发布目录唯一匹配时307到完整路径；旧通用路径合法参数308，其他产品路径404，产品参数冲突拒绝。
+- API /api/items?product=wowf&build=1.60.1.71619 与 /api/items/25?build=1.60.1.71619 返回精确完整 version、runId；无 build 请求保持默认当前发布。重复/非法/空 build 或歧义短号400 INVALID_ARGUMENT，合法但未发布404 BUILD_NOT_PUBLISHED，错批次409 VERSION_CHANGED，数据库故障503。旧来源 product 参数均400，不回退。
+- 列表附带 className、subclassName、qualityName（真实同批次字典，缺失NULL）；详情还包含 inventoryTypeName 及 details 对象或 null。
+- details 保留 requiredLevel、stackable、maxCount、buyPrice、sellPrice、vendorStackCount、maxDurability、itemDelay、description、bonding、bindingName、damageType、damageRanges。后者为五对 min/max 可空值或整体 null。数值来源缺失为 NULL，0 保留；缺直接伤害的 Build 不猜伤害。价格原始铜币、延迟原始毫秒。
+- 详情 API 保留 iconFileDataId；网站按精确 Build 向 Wago 请求真实图标，不提供代理。所有响应 no-store；禁止使用未发布 ready runId 读取暂存数据。详见[历史 Build](/builds)。

@@ -18,14 +18,7 @@ import {
   parseItemList,
 } from "./item-query.ts"
 
-const slugs = {
-  wow: "retail",
-  wow_classic: "classic",
-  wow_classic_era: "era",
-  wowf: "forever",
-  wow_classic_titan: "titan",
-  wow_anniversary: "anniversary",
-}
+const slugs = { wowf: "forever" }
 
 test("trims text and rejects malformed or out-of-range searches", () => {
   assert.deepEqual(parseSearchQuery(" 25 "), { valid: true, query: "25" })
@@ -39,7 +32,7 @@ test("trims text and rejects malformed or out-of-range searches", () => {
 test("item list defaults, normalized IDs and bounded numeric fields", () => {
   assert.deepEqual(parseItemList({}), {
     valid: true,
-    product: "wow",
+    product: "wowf",
     query: "",
     page: 1,
     pageSize: 20,
@@ -91,7 +84,18 @@ test("item list defaults, normalized IDs and bounded numeric fields", () => {
 
 test("invalid, duplicate and out-of-range item parameters identify their field", () => {
   for (const [field, invalid] of Object.entries({
-    product: ["", "WOW", "wowt", "__proto__", ["wow", "wow"]],
+    product: [
+      "",
+      "WOW",
+      "wow",
+      "wow_classic",
+      "wow_classic_era",
+      "wow_classic_titan",
+      "wow_anniversary",
+      "wowt",
+      "__proto__",
+      ["wowf", "wowf"],
+    ],
     locale: ["", "enUS", ["zhCN", "zhCN"]],
     q: ["0", "4294967296", "a".repeat(81), ["25", "25"]],
     page: [
@@ -147,15 +151,15 @@ test("detail IDs accept only positive decimal uint32 strings", () => {
 
 test("canonical hrefs preserve effective filters and batch without redundant defaults", () => {
   assert.equal(
-    itemListHref({ product: "wow", query: "", page: 1, pageSize: 20 }),
-    "/retail/items"
+    itemListHref({ product: "wowf", query: "", page: 1, pageSize: 20 }),
+    "/forever/items"
   )
   assert.equal(
-    itemDetailHref(25, { product: "wow", page: 1, pageSize: 20 }),
-    "/retail/items/25"
+    itemDetailHref(25, { product: "wowf", page: 1, pageSize: 20 }),
+    "/forever/items/25"
   )
   const input = {
-    product: "wow_classic_era",
+    product: "wowf",
     query: "literal%_! & +",
     quality: 0,
     classId: 2,
@@ -165,8 +169,8 @@ test("canonical hrefs preserve effective filters and batch without redundant def
   }
   const list = new URL(itemListHref(input), "https://example.invalid")
   const detail = new URL(itemDetailHref(25, input), "https://example.invalid")
-  assert.equal(list.pathname, "/era/items")
-  assert.equal(detail.pathname, "/era/items/25")
+  assert.equal(list.pathname, "/forever/items")
+  assert.equal(detail.pathname, "/forever/items/25")
   assert.equal(list.searchParams.has("product"), false)
   assert.equal(detail.searchParams.has("product"), false)
   assert.equal(detail.search, list.search)
@@ -192,15 +196,8 @@ test("canonical hrefs preserve effective filters and batch without redundant def
   )
 })
 
-test("six official products retain their canonical identities and labels", () => {
-  assert.deepEqual(PRODUCTS, {
-    wow: "正式服",
-    wow_classic: "经典进度服",
-    wow_classic_era: "经典旧世",
-    wowf: "无限服",
-    wow_classic_titan: "时光服",
-    wow_anniversary: "燃烧远征周年服",
-  })
+test("only Forever retains its canonical identity and label", () => {
+  assert.deepEqual(PRODUCTS, { wowf: "无限服" })
   for (const product of Object.keys(PRODUCTS)) {
     const params = { product, query: "35", page: 2, runId: "42" }
     const href = new URL(itemDetailHref(35, params), "https://example.invalid")
@@ -221,9 +218,9 @@ test("six official products retain their canonical identities and labels", () =>
   assert.equal(parseItemList({ product: "wow_classic_era_ptr" }).valid, false)
 })
 
-test("six slugs form a strict reversible mapping and canonical paths", () => {
+test("one supported slug; removed product paths are not mapped", () => {
   assert.deepEqual(Object.keys(slugs), Object.keys(PRODUCTS))
-  assert.equal(new Set(Object.values(slugs)).size, 6)
+  assert.equal(new Set(Object.values(slugs)).size, 1)
   for (const [product, slug] of Object.entries(slugs)) {
     assert.equal(productSlug(product), slug)
     assert.equal(productFromSlug(slug), product)
@@ -250,6 +247,11 @@ test("six slugs form a strict reversible mapping and canonical paths", () => {
     "",
     "wow",
     "CLASSIC",
+    "retail",
+    "classic",
+    "era",
+    "titan",
+    "anniversary",
     "classic/",
     "__proto__",
     "constructor",
@@ -263,17 +265,22 @@ test("six slugs form a strict reversible mapping and canonical paths", () => {
     "/unknown",
     "/unknown/items",
     "/CLASSIC/items",
+    "/retail",
+    "/classic/items",
+    "/era/items/25",
+    "/titan",
+    "/anniversary",
   ]) {
     assert.equal(productFromPath(path), undefined, path)
   }
 })
 
 test("canonical query scope rejects conflict and duplicate values; redirects preserve effective query", () => {
-  assert.deepEqual(parseCanonicalProductQuery("wow_classic", undefined), {
+  assert.deepEqual(parseCanonicalProductQuery("wowf", undefined), {
     valid: true,
     redirect: false,
   })
-  assert.deepEqual(parseCanonicalProductQuery("wow_classic", "wow_classic"), {
+  assert.deepEqual(parseCanonicalProductQuery("wowf", "wowf"), {
     valid: true,
     redirect: true,
   })
@@ -281,17 +288,17 @@ test("canonical query scope rejects conflict and duplicate values; redirects pre
     "wow",
     "",
     "__proto__",
-    ["wow_classic", "wow_classic"],
-    ["wow_classic", "wow"],
+    ["wowf", "wowf"],
+    ["wowf", "wow"],
   ]) {
     assert.deepEqual(
-      parseCanonicalProductQuery("wow_classic", invalid),
+      parseCanonicalProductQuery("wowf", invalid),
       { valid: false },
       JSON.stringify(invalid)
     )
   }
   const params = {
-    product: "wow_classic",
+    product: "wowf",
     q: "literal%_! & +",
     quality: "0",
     classId: "2",
@@ -301,10 +308,10 @@ test("canonical query scope rejects conflict and duplicate values; redirects pre
   }
   for (const path of ["/", "/items", "/items/25"]) {
     const href = new URL(
-      canonicalProductHref(path, "wow_classic", params),
+      canonicalProductHref(path, "wowf", params),
       "https://example.invalid"
     )
-    assert.equal(href.pathname, path === "/" ? "/classic" : "/classic" + path)
+    assert.equal(href.pathname, path === "/" ? "/forever" : "/forever" + path)
     assert.deepEqual(
       Object.fromEntries(href.searchParams),
       Object.fromEntries(
@@ -316,8 +323,8 @@ test("canonical query scope rejects conflict and duplicate values; redirects pre
   // Redirects must not erase malformed non-product values, which the existing
   // canonical validation should reject instead of silently changing the query.
   const repeated = new URL(
-    canonicalProductHref("/items", "wow_classic", {
-      product: "wow_classic",
+    canonicalProductHref("/items", "wowf", {
+      product: "wowf",
       q: ["25", "26"],
       page: "0",
     }),

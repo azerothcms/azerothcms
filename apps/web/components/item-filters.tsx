@@ -68,6 +68,7 @@ function OptionalNumericField({
 
 export function ItemFilters({
   product,
+  build,
   query,
   quality,
   classId,
@@ -77,6 +78,7 @@ export function ItemFilters({
   invalidField,
 }: {
   product: Product
+  build?: string
   query: string
   quality?: number
   classId?: number
@@ -87,7 +89,7 @@ export function ItemFilters({
 }) {
   return (
     <form
-      action={productHref("/items", product)}
+      action={productHref("/items", product, undefined, build)}
       method="get"
       aria-label="物品筛选"
     >

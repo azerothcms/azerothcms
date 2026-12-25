@@ -29,6 +29,13 @@
       "when": 1798194472107,
       "tag": "0003_item_combat_details",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1798207384395,
+      "tag": "0004_build_releases",
+      "breakpoints": true
     }
   ]
 }

@@ -25,7 +25,7 @@ umask 022
 git init --bare source.git
 git --git-dir=source.git -c fetch.fsckObjects=true fetch --no-tags https://cnb.cool/lei/azerothcms.git refs/heads/main
 git --git-dir=source.git merge-base --is-ancestor "$1" FETCH_HEAD
-[[ $(git --git-dir=source.git rev-parse "$1:packages/database/migrations") == dcf2aba68afc31d48dcacf76643ce97dea42cd90 ]]
+[[ $(git --git-dir=source.git rev-parse "$1:packages/database/migrations") == 077bbf7037fc340938f267aa0e9700c5f54161b2 ]]
 mkdir stage
 git --git-dir=source.git archive "$1" | tar -xf - -C stage
 cd stage
@@ -39,7 +39,7 @@ cd "$base"
 chmod -R go-w,a+rX .
 [[ -z $(find . ! -type l \( ! -user root -o -perm /022 -o -perm /6000 \) -print -quit) ]]
 [[ ! -L deploy && ! -L deploy/native ]]
-for f in deploy/native/* apps/sync/src/*.ts packages/database/src/*.ts packages/database/migrations/*.sql; do
+for f in deploy/native/* apps/sync/src/*.ts packages/database/src/*.ts packages/database/scripts/*.ts packages/database/migrations/*.sql; do
   [[ -f $f && ! -L $f && $(realpath "$f") == "$base/$f" ]]
   git --git-dir="$review" show "$sha:$f" | cmp - "$f"
 done
@@ -50,5 +50,5 @@ echo "Compare the sealed files to reviewed commit $sha before installation."
 read -r -p "Confirm the full reviewed SHA: " confirmed </dev/tty
 [[ $confirmed == "$sha" ]]
 bash install-publisher.sh
-systemd-analyze verify /etc/systemd/system/azerothcms-publish@.service
+systemd-analyze verify /etc/systemd/system/azerothcms-maintenance@.service /etc/systemd/system/azerothcms-publish@.service /etc/systemd/system/azerothcms-history.{service,timer}
 bash configure-publisher.sh

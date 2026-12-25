@@ -6,11 +6,19 @@ import type {
 import {
   DEFAULT_LOCALE,
   DEFAULT_PRODUCT,
+  isProduct,
   type Product,
 } from "@workspace/database/products"
 import { collect, type Item, type Source } from "./parse.ts"
 import { collectLabels, type LabelSource } from "./labels.ts"
-import { collectDetails, type DetailSource } from "./details.ts"
+import {
+  collectDetails,
+  detailFields,
+  detailRow,
+  validateDetailHeaders,
+  type DetailSource,
+  type DetailRow,
+} from "./details.ts"
 import { versionOf, type LabelTable } from "./wago.ts"
 
 const scope = "product=? AND locale=?"
@@ -18,6 +26,7 @@ export async function current(
   conn: PoolConnection,
   product: Product = DEFAULT_PRODUCT
 ) {
+  if (!isProduct(product)) throw new Error("Unsupported product")
   const [rows] = await conn.query<RowDataPacket[]>(
     `SELECT run_id FROM game_releases WHERE ${scope}`,
     [product, DEFAULT_LOCALE]
@@ -30,6 +39,7 @@ export async function locked<T>(
   work: () => Promise<T>,
   product: Product = DEFAULT_PRODUCT
 ) {
+  if (!isProduct(product)) throw new Error("Unsupported product")
   const [rows] = await conn.query<RowDataPacket[]>(
     "SELECT GET_LOCK(CONCAT(DATABASE(),':',?,':',?),0) AS acquired",
     [product, DEFAULT_LOCALE]
@@ -69,13 +79,53 @@ async function insertBatch(conn: PoolConnection, id: number, batch: Item[]) {
   )
 }
 
+async function insertDetails(
+  conn: PoolConnection,
+  runId: number,
+  rows: DetailRow[]
+) {
+  for (let offset = 0; offset < rows.length; offset += 250) {
+    const values = rows
+      .slice(offset, offset + 250)
+      .map((row) => [
+        runId,
+        DEFAULT_LOCALE,
+        row.id,
+        row.requiredLevel,
+        row.stackable,
+        row.maxCount,
+        row.buyPrice,
+        row.sellPrice,
+        row.vendorStackCount,
+        row.maxDurability,
+        row.itemDelay,
+        row.description,
+        row.bonding,
+        row.damageType,
+        ...row.minDamage,
+        ...row.maxDamage,
+      ])
+    if (values.length)
+      await conn.execute(
+        "INSERT INTO game_item_details(run_id,locale,item_id,required_level,stackable,max_count,buy_price,sell_price,vendor_stack_count,max_durability,item_delay,description,bonding,damage_type,min_damage_0,min_damage_1,min_damage_2,min_damage_3,min_damage_4,max_damage_0,max_damage_1,max_damage_2,max_damage_3,max_damage_4) VALUES " +
+          values
+            .map((row) => "(" + row.map(() => "?").join(",") + ")")
+            .join(","),
+        values.flat()
+      )
+  }
+}
+
 export async function ingest(
   conn: PoolConnection,
   version: string,
   source: Source,
   minRows: number,
-  product: Product = DEFAULT_PRODUCT
+  product: Product = DEFAULT_PRODUCT,
+  historical = false,
+  guard?: () => Promise<void>
 ) {
+  if (!isProduct(product)) throw new Error("Unsupported product")
   versionOf(version)
   // Only the lock owner can be loading this product and locale. If it died,
   // MySQL rolled back its writes but the initial run record survived.
@@ -111,17 +161,42 @@ export async function ingest(
         BigInt(versionOf(active.version).split(".")[3]!)
     const threshold = Math.max(
       minRows,
-      currentOrNewer ? Math.ceil(Number(active.matched_rows) * 0.95) : 0
+      !historical && currentOrNewer
+        ? Math.ceil(Number(active.matched_rows) * 0.95)
+        : 0
     )
     // Keep incomplete batches invisible. Roll back all item writes on parse or validation failure.
     let writing = false
-    const stats = await collect(source, async (batch) => {
-      if (!writing) {
-        await conn.beginTransaction()
-        writing = true
-      }
-      await insertBatch(conn, runId, batch)
-    })
+    const pending = new Map<number, DetailRow>()
+    const stats = await collect(
+      source,
+      async (batch) => {
+        await guard?.()
+        if (!writing) {
+          await conn.beginTransaction()
+          writing = true
+        }
+        await insertBatch(conn, runId, batch)
+        if (historical) {
+          await insertDetails(
+            conn,
+            runId,
+            batch.map((item) => pending.get(item.id)!)
+          )
+          pending.clear()
+        }
+      },
+      historical
+        ? {
+            fields: detailFields,
+            validateHeaders: validateDetailHeaders,
+            row: (row, id, matched) => {
+              const d = detailRow(row, id)
+              if (matched) pending.set(id, d)
+            },
+          }
+        : undefined
+    )
     await conn.execute(
       "UPDATE sync_runs SET status='validating',item_rows=?,sparse_rows=?,matched_rows=? WHERE id=?",
       [stats.itemRows, stats.sparseRows, stats.matched, runId]
@@ -140,6 +215,7 @@ export async function ingest(
       "UPDATE sync_runs SET status='ready',finished_at=NOW() WHERE id=?",
       [runId]
     )
+    await guard?.()
     await conn.commit()
     return { version, runId, ...stats }
   } catch (error) {
@@ -163,6 +239,7 @@ export async function publish(
   expected: number,
   product: Product = DEFAULT_PRODUCT
 ) {
+  if (!isProduct(product)) throw new Error("Unsupported product")
   await conn.beginTransaction()
   try {
     const [active] = await conn.query<RowDataPacket[]>(
@@ -172,7 +249,7 @@ export async function publish(
     if (Number(active[0]?.run_id ?? 0) !== expected)
       throw new Error("Active release changed")
     const [target] = await conn.execute<RowDataPacket[]>(
-      `SELECT id FROM sync_runs WHERE id=? AND ${scope} AND status='ready' AND matched_rows>0 FOR UPDATE`,
+      `SELECT id,build_id FROM sync_runs WHERE id=? AND ${scope} AND status='ready' AND matched_rows>0 FOR UPDATE`,
       [runId, product, DEFAULT_LOCALE]
     )
     if (!target.length) throw new Error("Target batch is not ready")
@@ -180,11 +257,118 @@ export async function publish(
       "INSERT INTO game_releases(product,locale,run_id) VALUES (?,?,?) ON DUPLICATE KEY UPDATE run_id=?",
       [product, DEFAULT_LOCALE, runId, runId]
     )
+    const run = await candidateRun(conn, product, runId, true)
+    if (!run) throw new Error("Target batch changed")
+    const complete = await completeness(conn, runId, run.matchedRows)
+    if (complete.base && complete.labels && complete.details)
+      await indexBuild(conn, product, run.buildId, runId)
     await conn.commit()
     return { previous: expected, active: runId }
   } catch (error) {
     await conn.rollback()
     throw error
+  }
+}
+
+async function indexBuild(
+  conn: PoolConnection,
+  product: Product,
+  buildId: number,
+  runId: number
+) {
+  await conn.execute(
+    "INSERT INTO game_build_releases(product,locale,build_id,run_id) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE run_id=?",
+    [product, DEFAULT_LOCALE, buildId, runId, runId]
+  )
+}
+
+export async function candidateRun(
+  conn: PoolConnection,
+  product: Product,
+  runId: number,
+  forUpdate = false
+) {
+  const [rows] = await conn.execute<RowDataPacket[]>(
+    "SELECT r.id AS run_id,r.build_id,b.version,r.item_rows,r.sparse_rows,r.matched_rows FROM sync_runs r JOIN game_builds b ON b.id=r.build_id AND b.product=r.product WHERE r.id=? AND r.product=? AND r.locale=? AND r.status='ready'" +
+      (forUpdate ? " FOR UPDATE" : ""),
+    [runId, product, DEFAULT_LOCALE]
+  )
+  const row = rows[0]
+  return row
+    ? {
+        runId: Number(row.run_id),
+        buildId: Number(row.build_id),
+        itemRows: Number(row.item_rows),
+        version: versionOf(row.version),
+        sparseRows: Number(row.sparse_rows),
+        matchedRows: Number(row.matched_rows),
+      }
+    : undefined
+}
+
+export async function completeness(
+  conn: PoolConnection,
+  runId: number,
+  matched: number
+) {
+  const [rows] = await conn.query<RowDataPacket[]>(
+    "SELECT (SELECT COUNT(*) FROM game_items WHERE run_id=?) AS items,(SELECT COUNT(*) FROM game_item_locales WHERE run_id=? AND locale=?) AS locales,(SELECT COUNT(*) FROM game_item_details WHERE run_id=? AND locale=?) AS details,(SELECT COUNT(*) FROM game_item_classes WHERE run_id=? AND locale=?) AS classes,(SELECT COUNT(*) FROM game_item_subclasses WHERE run_id=? AND locale=?) AS subclasses,(SELECT COUNT(*) FROM game_item_qualities WHERE run_id=? AND locale=?) AS qualities,(SELECT COUNT(*) FROM game_item_inventory_types WHERE run_id=? AND locale=?) AS inventoryTypes,(SELECT COUNT(*) FROM game_item_bind_types WHERE run_id=? AND locale=?) AS binds",
+    [runId, ...Array.from({ length: 7 }, () => [runId, DEFAULT_LOCALE]).flat()]
+  )
+  const p = rows[0]!
+  return {
+    base:
+      Number(p.items) === matched &&
+      Number(p.locales) === matched &&
+      matched > 0,
+    details: Number(p.details) === matched && matched > 0,
+    labels:
+      Number(p.classes) > 0 &&
+      Number(p.subclasses) > 0 &&
+      Number(p.qualities) === 9 &&
+      Number(p.inventoryTypes) === 28 &&
+      Number(p.binds) === 4,
+  }
+}
+
+async function indexIfCurrentComplete(
+  conn: PoolConnection,
+  product: Product,
+  runId: number
+) {
+  const [rows] = await conn.query<RowDataPacket[]>(
+    "SELECT run_id FROM game_releases WHERE product=? AND locale=? FOR UPDATE",
+    [product, DEFAULT_LOCALE]
+  )
+  if (Number(rows[0]?.run_id) !== runId) return
+  const run = await candidateRun(conn, product, runId, true)
+  if (!run) return
+  const status = await completeness(conn, runId, run.matchedRows)
+  if (status.base && status.details && status.labels)
+    await indexBuild(conn, product, run.buildId, runId)
+}
+
+export async function publishHistorical(
+  conn: PoolConnection,
+  runId: number,
+  product: Product,
+  guard?: () => Promise<void>
+) {
+  await conn.beginTransaction()
+  try {
+    const run = await candidateRun(conn, product, runId, true)
+    if (!run) throw new Error("Historical batch is not ready")
+    const status = await completeness(conn, runId, run.matchedRows)
+    if (!status.base || !status.labels || !status.details)
+      throw new Error("Historical batch incomplete")
+    await guard?.()
+    await indexBuild(conn, product, run.buildId, runId)
+    await guard?.()
+    await conn.commit()
+    return run
+  } catch (e) {
+    await conn.rollback()
+    throw e
   }
 }
 
@@ -215,19 +399,26 @@ async function publishedRun(
 export async function syncLabels(
   conn: PoolConnection,
   source: (table: LabelTable, version: string) => ReturnType<LabelSource>,
-  product: Product = DEFAULT_PRODUCT
+  product: Product = DEFAULT_PRODUCT,
+  runId?: number,
+  guard?: () => Promise<void>
 ) {
+  const resolve = (forUpdate = false) =>
+    runId === undefined
+      ? publishedRun(conn, product, forUpdate)
+      : candidateRun(conn, product, runId, forUpdate)
   return locked(
     conn,
     async () => {
-      const release = await publishedRun(conn, product)
+      const release = await resolve()
       if (!release) throw new Error("No ready published release")
       const labels = await collectLabels((table) =>
         source(table, release.version)
       )
+      await guard?.()
       await conn.beginTransaction()
       try {
-        const active = await publishedRun(conn, product, true)
+        const active = await resolve(true)
         if (
           !active ||
           active.runId !== release.runId ||
@@ -270,6 +461,7 @@ export async function syncLabels(
           },
         ]
         for (const { table, columns, rows } of groups) {
+          await guard?.()
           await conn.execute(
             `DELETE FROM ${table} WHERE run_id=? AND locale=?`,
             scope
@@ -287,6 +479,8 @@ export async function syncLabels(
             )
           }
         }
+        await indexIfCurrentComplete(conn, product, release.runId)
+        await guard?.()
         await conn.commit()
         return {
           product,
@@ -311,12 +505,18 @@ export async function syncLabels(
 export async function syncDetails(
   conn: PoolConnection,
   source: (version: string) => DetailSource,
-  product: Product = DEFAULT_PRODUCT
+  product: Product = DEFAULT_PRODUCT,
+  runId?: number,
+  guard?: () => Promise<void>
 ) {
+  const resolve = (forUpdate = false) =>
+    runId === undefined
+      ? publishedRun(conn, product, forUpdate)
+      : candidateRun(conn, product, runId, forUpdate)
   return locked(
     conn,
     async () => {
-      const release = await publishedRun(conn, product)
+      const release = await resolve()
       if (
         !release ||
         !release.matchedRows ||
@@ -329,9 +529,10 @@ export async function syncDetails(
         active.version === version &&
         active.sparseRows === sparseRows &&
         active.matchedRows === matchedRows
+      await guard?.()
       await conn.beginTransaction()
       try {
-        if (!sameRelease(await publishedRun(conn, product, true)))
+        if (!sameRelease(await resolve(true)))
           throw new Error("Active release changed during detail sync")
         const scope = [runId, DEFAULT_LOCALE]
         const [items] = await conn.execute<RowDataPacket[]>(
@@ -356,6 +557,7 @@ export async function syncDetails(
           source(version),
           sparseRows,
           async (batch) => {
+            await guard?.()
             const [stored] = await conn.execute<RowDataPacket[]>(
               "SELECT i.item_id,i.quality_id,i.base_item_level,i.inventory_type,l.name FROM game_items i LEFT JOIN game_item_locales l ON l.run_id=i.run_id AND l.item_id=i.item_id AND l.locale=? WHERE i.run_id=? AND i.item_id IN (" +
                 batch.map(() => "?").join(",") +
@@ -418,8 +620,10 @@ export async function syncDetails(
         )
         if (Number(details[0]?.n) !== matchedRows)
           throw new Error("Stored item detail count mismatch")
-        if (!sameRelease(await publishedRun(conn, product, true)))
+        if (!sameRelease(await resolve(true)))
           throw new Error("Active release changed during detail sync")
+        await indexIfCurrentComplete(conn, product, runId)
+        await guard?.()
         await conn.commit()
         return {
           product,

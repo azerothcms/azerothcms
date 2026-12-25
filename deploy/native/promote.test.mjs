@@ -1,3 +1,4 @@
+import { cleanupNonWowf } from "../../packages/database/scripts/cleanup.ts"
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { readFileSync } from "node:fs"
@@ -8,16 +9,22 @@ import { openDatabase } from "../../packages/database/src/index.ts"
 import { current, locked } from "../../apps/sync/src/store.ts"
 import { plan, promote, verifyCatalog } from "./promote.mjs"
 
-const a = "wow_anniversary:2.5.6.71321:0",
-  b = "wow_classic_titan:3.80.2.71312:0"
+const a = "wowf:1.60.1.71619:12"
 test("reject invalid products, duplicates, latest and invalid IDs", () => {
-  for (const args of [[a, a], ["wow:latest:0"], ["x:1.2.3.4:0"], [a + ";"]])
+  for (const args of [
+    [a, a],
+    ["wowf:latest:0"],
+    ["wow:1.2.3.4:0"],
+    ["x:1.2.3.4:0"],
+    [a + ";"],
+  ])
     assert.throws(() => plan(args))
 })
 test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async (t) => {
   const url = new URL(process.env.DATABASE_URL)
   assert.equal(url.hostname, "127.0.0.1")
-  assert.equal(url.pathname, "/azerothcms_publish_test")
+  assert.match(url.pathname, /^\/azerothcms_publish_test(?:_v10)?$/)
+  const fromV10 = url.pathname.endsWith("_v10")
   const { pool } = openDatabase()
   const admin = await pool.getConnection(),
     other = await pool.getConnection()
@@ -33,7 +40,7 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
   await conn.query(
     "CREATE TABLE __drizzle_migrations(id SERIAL PRIMARY KEY,hash TEXT NOT NULL,created_at BIGINT)"
   )
-  for (const step of reviewed().slice(0, 3)) {
+  for (const step of reviewed().slice(0, fromV10 ? 4 : 3)) {
     for (const sql of step.statements) await conn.query(sql)
     await conn.query(
       "INSERT INTO __drizzle_migrations(hash,created_at) VALUES (?,?)",
@@ -45,18 +52,13 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
       .trim()
       .split(/\r?\n/)
   )
-  assert.equal(manifest.length, 6)
-  // Keep the upgrade fixture independent of later production versions and IDs.
-  const entries = plan([
-    "wow:12.1.7.71586:4",
-    "wow_classic:5.5.4.71317:13",
-    "wow_classic_era:1.15.9.71313:14",
-    "wowf:1.60.1.71619:12",
-    a,
-    b,
-  ])
-  for (const { product, version, previous } of entries) {
-    if (!previous) continue
+  assert.equal(manifest.length, 1)
+  const entries = plan([a])
+  const legacy = [
+    ...entries,
+    { product: "wow", version: "12.1.7.71586", previous: 4 },
+  ]
+  for (const { product, version, previous } of legacy) {
     const [build] = await conn.query(
       "INSERT INTO game_builds(product,version) VALUES (?,?)",
       [product, version]
@@ -81,31 +83,47 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
       previous,
     ])
   }
+  // An unapproved ready row must never be backfilled.
+  await conn.query(
+    "INSERT INTO sync_runs(build_id,product,locale,status,finished_at,item_rows,sparse_rows,matched_rows) SELECT build_id,product,locale,'ready',NOW(),1,1,1 FROM sync_runs WHERE id=12"
+  )
+  const [[hidden]] = await conn.query("SELECT MAX(id) id FROM sync_runs")
+  await conn.query("UPDATE sync_runs SET status='failed' WHERE id=?", [
+    hidden.id,
+  ])
+  await conn.query(
+    "INSERT INTO game_builds(product,version) VALUES ('wowf','1.2.3.99999')"
+  )
+  await conn.query(
+    "UPDATE sync_runs SET status='ready',build_id=LAST_INSERT_ID() WHERE id=?",
+    [hidden.id]
+  )
   await conn.query("UPDATE __drizzle_migrations SET hash='wrong' WHERE id=1")
   await assert.rejects(upgrade(conn), /history/)
   await conn.query("UPDATE __drizzle_migrations SET hash=? WHERE id=1", [
     reviewed()[0].hash,
   ])
   // Disposable server only. Reuse the reviewed grants while both new tables are absent.
-  const accounts = ["azpublisher", "azupgrade", "azbackup"]
+  const prefix = fromV10 ? "ci10_" : "ci_"
+  const accounts = ["azpublisher", "azupgrade", "azbackup", "azpurge"]
   const testPassword = "CiOnly_84!" + crypto.randomUUID()
   await conn.query(
     "CREATE USER " +
       accounts.map(() => "?@'127.0.0.1' IDENTIFIED BY ?").join(",") +
       " ACCOUNT LOCK",
-    accounts.flatMap((u) => ["ci_" + u, testPassword])
+    accounts.flatMap((u) => [prefix + u, testPassword])
   )
   const [locks] = await conn.query(
     "SELECT account_locked FROM mysql.user WHERE User IN (?)",
-    [accounts.map((u) => "ci_" + u)]
+    [accounts.map((u) => prefix + u)]
   )
-  assert.equal(locks.filter((r) => r.account_locked === "Y").length, 3)
+  assert.equal(locks.filter((r) => r.account_locked === "Y").length, 4)
   const grants = readFileSync(
     new URL("./publisher-grants.sql", import.meta.url),
     "utf8"
   )
-    .replaceAll("azerothcms.", "azerothcms_publish_test.")
-    .replaceAll("'az", "'ci_az")
+    .replaceAll("azerothcms.", url.pathname.slice(1) + ".")
+    .replaceAll("'az", "'" + prefix + "az")
   for (const sql of grants
     .split(";")
     .map((s) => s.trim())
@@ -122,18 +140,18 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
     "ALTER USER " +
       accounts.map(() => "?@'127.0.0.1'").join(",") +
       " ACCOUNT UNLOCK",
-    accounts.map((u) => "ci_" + u)
+    accounts.map((u) => prefix + u)
   )
   for (const user of accounts) {
     const target = new URL(url)
-    target.username = "ci_" + user
+    target.username = prefix + user
     target.password = testPassword
     const { pool } = openDatabase(target.href)
     roles.push({ pool, conn: await pool.getConnection(), url: target.href })
   }
   const [worker, migrator, reader] = roles
   await assert.rejects(
-    worker.conn.query("CREATE TABLE game_item_bind_types(id int)"),
+    worker.conn.query("CREATE TABLE game_build_releases(id int)"),
     { code: "ER_TABLEACCESS_DENIED_ERROR" }
   )
   await assert.rejects(reader.conn.query("DELETE FROM game_releases WHERE 0"), {
@@ -146,6 +164,21 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
   await upgrade(migrator.conn)
   await upgrade(migrator.conn)
   conn = worker.conn
+  const directory = async () => {
+    const [rows] = await other.query(
+      "SELECT product,build_id,run_id FROM game_build_releases ORDER BY product,build_id"
+    )
+    return rows
+  }
+  const initial = await directory()
+  assert.equal(initial.length, 1)
+  assert.ok(!initial.some((r) => r.run_id === hidden.id))
+  await assert.rejects(
+    conn.query("UPDATE game_build_releases SET run_id=? WHERE product='wowf'", [
+      hidden.id,
+    ]),
+    { code: "ER_NO_REFERENCED_ROW_2" }
+  )
   const oldVersions = new Set(
     entries.filter((e) => e.previous).map((e) => e.version)
   )
@@ -209,7 +242,9 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
     assert.equal(u.origin, "https://wago.tools")
     if (u.pathname === "/api/builds")
       return Response.json(
-        Object.fromEntries(entries.map((e) => [e.product, [e]]))
+        Object.fromEntries(
+          entries.map((e) => [e.product, [{ ...e, is_bgdl: false }]])
+        )
       )
     const table = u.pathname.split("/")[2]
     if (
@@ -239,7 +274,7 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
   await locked(
     other,
     () => assert.rejects(promote(conn, entries), /Another sync/),
-    entries[1].product
+    entries[0].product
   )
   await assert.rejects(promote(conn, entries), /fixture failure/)
   for (const { product, previous } of entries)
@@ -253,14 +288,36 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
   )
   for (const { product, previous } of entries)
     assert.equal(await current(other, product), previous)
+  assert.deepEqual(await directory(), initial)
+  await assert.rejects(
+    promote(conn, entries, async () => {
+      await other.query(
+        "DELETE FROM game_item_qualities WHERE run_id=(SELECT MAX(id) FROM sync_runs WHERE product='wowf' AND status='ready')"
+      )
+    }),
+    /Incomplete candidate/
+  )
+  assert.deepEqual(await directory(), initial)
+  for (const e of entries)
+    assert.equal(await current(other, e.product), e.previous)
   const changes = await promote(conn, entries)
-  assert.equal(changes.length, 6)
+  const after = await directory()
+  assert.equal(after.length, 1)
+  for (const c of changes)
+    assert.ok(after.some((h) => h.run_id === c.run && h.build_id === c.build))
+  assert.equal(changes.length, 1)
   const [[combat]] = await conn.query(
     "SELECT COUNT(*) AS n FROM game_releases p JOIN game_item_details d ON p.run_id=d.run_id AND d.item_id=1 WHERE d.bonding=2 AND d.damage_type=1 AND d.min_damage_0=10 AND d.max_damage_0=20"
   )
-  assert.equal(combat.n, 4)
+  assert.equal(combat.n, 0)
+  assert.equal(
+    (
+      await other.query("SELECT run_id FROM game_releases WHERE product='wow'")
+    )[0][0].run_id,
+    4
+  )
   await verifyCatalog(reader.conn, entries)
-  const missing = changes.find((e) => e.product === "wow").run
+  const missing = changes.find((e) => e.product === "wowf").run
   await admin.query(
     "UPDATE game_item_details SET bonding=NULL WHERE run_id=?",
     [missing]
@@ -283,13 +340,74 @@ test("fresh disposable MySQL only: stage, fail, retry, switch atomically", async
       env: { ...process.env, DATABASE_URL: worker.url },
       input,
       encoding: "utf8",
-      timeout: 15000,
+      timeout: 30000,
     })
     assert.equal(cli.stdout.trim(), "READY")
     assert.equal(cli.status, input.startsWith("COMMIT") ? 0 : 1)
   }
   await assert.rejects(
-    promote(conn, plan(["wow_anniversary:1.2.3.4:0"])),
+    promote(conn, plan(["wowf:1.2.3.4:0"])),
     /Unexpected current/
   )
+  const check = spawnSync(process.execPath, args, {
+    env: { ...process.env, DATABASE_URL: worker.url, VERIFY_ONLY: "1" },
+    encoding: "utf8",
+    timeout: 30000,
+  })
+  assert.equal(check.status, 0)
+  const mock =
+    "globalThis.fetch=async()=>Response.json({wowf:[{product:'wowf',version:'1.60.1.71619',is_bgdl:false}]})"
+  const cli = spawnSync(
+    process.execPath,
+    [
+      "--import=data:text/javascript," + encodeURIComponent(mock),
+      fileURLToPath(new URL("../../apps/sync/src/cli.ts", import.meta.url)),
+      "history",
+      "import",
+      "--product",
+      "wowf",
+      "--limit",
+      "1",
+      "--min-free-gib",
+      "10",
+    ],
+    {
+      env: { ...process.env, DATABASE_URL: worker.url },
+      encoding: "utf8",
+      timeout: 30000,
+    }
+  )
+  assert.equal(cli.status, 0)
+  assert.equal(JSON.parse(cli.stdout.trim()).status, "complete")
+  assert.equal(await current(other, "wowf"), changes[0].run)
+  const purge = roles[3].conn
+  const schema = url.pathname.slice(1)
+  await assert.rejects(
+    purge.query("UPDATE game_releases SET run_id=1 WHERE 0"),
+    { code: "ER_TABLEACCESS_DENIED_ERROR" }
+  )
+  await assert.rejects(worker.conn.query("DELETE FROM sync_runs WHERE 0"), {
+    code: "ER_TABLEACCESS_DENIED_ERROR",
+  })
+  const preview = await cleanupNonWowf(purge, schema, false)
+  assert.equal(preview.applied, false)
+  await admin.query(
+    "CREATE TABLE test_hold(id int unsigned PRIMARY KEY,FOREIGN KEY(id) REFERENCES game_builds(id))"
+  )
+  await admin.query(
+    "INSERT INTO test_hold SELECT id FROM game_builds WHERE product='wow'"
+  )
+  await assert.rejects(cleanupNonWowf(purge, schema, true), {
+    code: "ER_ROW_IS_REFERENCED_2",
+  })
+  assert.deepEqual(
+    (await cleanupNonWowf(purge, schema, false)).before,
+    preview.before
+  )
+  await admin.query("DROP TABLE test_hold")
+  const cleaned = await cleanupNonWowf(purge, schema, true)
+  assert.equal(cleaned.applied, true)
+  assert.deepEqual(Object.keys(cleaned.after), ["wowf"])
+  assert.deepEqual(await directory(), after)
+  await verifyCatalog(reader.conn, entries)
 })

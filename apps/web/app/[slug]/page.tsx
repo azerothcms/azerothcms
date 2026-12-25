@@ -1,7 +1,7 @@
 import { CatalogHome } from "@/components/catalog-home"
 import { InvalidProductPage } from "@/components/invalid-product-page"
 import type { PageSearchParams } from "@/lib/product-query"
-import { resolveCanonicalProduct } from "@/lib/product-route"
+import { resolveCatalogRoute } from "@/lib/product-route"
 
 export const dynamic = "force-dynamic"
 
@@ -12,10 +12,11 @@ export default async function ProductHome({
   params: Promise<{ slug: string }>
   searchParams: Promise<PageSearchParams>
 }) {
-  const product = resolveCanonicalProduct(
-    (await params).slug,
-    "/",
-    await searchParams
+  const values = await searchParams
+  const scope = await resolveCatalogRoute((await params).slug, "/", values)
+  return scope?.product ? (
+    <CatalogHome product={scope.product} build={scope.build} params={values} />
+  ) : (
+    <InvalidProductPage reason={scope?.error} />
   )
-  return product ? <CatalogHome product={product} /> : <InvalidProductPage />
 }

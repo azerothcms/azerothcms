@@ -4,6 +4,12 @@ import type { ItemTable } from "./wago.ts"
 
 export type Source = (table: ItemTable) => AsyncIterable<Uint8Array | string>
 type Row = Record<string, string>
+export type DetailHook = {
+  fields: string[]
+  validateHeaders: (headers: string[]) => void
+  row: (row: Row, id: number, matched: boolean) => void
+}
+
 type Base = {
   classId: number | null
   subclassId: number | null
@@ -43,7 +49,8 @@ export function numberField(row: Row, key: string) {
 async function read(
   source: Source,
   table: ItemTable,
-  onRow: (row: Row) => void | Promise<void>
+  onRow: (row: Row) => void | Promise<void>,
+  hook?: DetailHook
 ) {
   const parser = parse({
     bom: true,
@@ -55,7 +62,11 @@ async function read(
         if (count > 1 || (!count && (key === "ID" || key === "Display_lang")))
           throw new Error("Invalid " + table + " header: " + key)
       }
-      return headers.map((h) => (fields[table].includes(h) ? h : false))
+      hook?.validateHeaders(headers)
+      const recognized = hook
+        ? new Set([...fields[table], ...hook.fields])
+        : new Set(fields[table])
+      return headers.map((h) => (recognized.has(h) ? h : false))
     },
   })
   let count = 0
@@ -72,7 +83,8 @@ async function read(
 
 export async function collect(
   source: Source,
-  write: (rows: Item[]) => Promise<void>
+  write: (rows: Item[]) => Promise<void>,
+  detail?: DetailHook
 ) {
   const base = new Map<number, Base>()
   const seen = new Set<number>()
@@ -90,38 +102,44 @@ export async function collect(
       icon: numberField(row, "IconFileDataID"),
     })
   })
-  const sparseRows = await read(source, "ItemSparse", (row) => {
-    const id = numberField(row, "ID")!
-    if (seen.has(id)) throw new Error("Duplicate ItemSparse ID " + id)
-    seen.add(id)
-    const item = base.get(id)
-    if (!item) {
-      sparseOnly++
-      return
-    }
-    paired++
-    const name = row.Display_lang!.trim()
-    if (!name) {
-      missingName++
-      return
-    }
-    if (name.includes("\uFFFD") || [...name].length > 255)
-      throw new Error("Invalid name for ID " + id)
-    batch.push({
-      ...item,
-      id,
-      name,
-      quality: numberField(row, "OverallQualityID"),
-      level: numberField(row, "ItemLevel"),
-      slot: numberField(row, "InventoryType"),
-    })
-    matched++
-    if (batch.length === 1000) {
-      const full = batch
-      batch = []
-      return write(full)
-    }
-  })
+  const sparseRows = await read(
+    source,
+    "ItemSparse",
+    (row) => {
+      const id = numberField(row, "ID")!
+      if (seen.has(id)) throw new Error("Duplicate ItemSparse ID " + id)
+      seen.add(id)
+      const item = base.get(id)
+      detail?.row(row, id, !!item && !!row.Display_lang?.trim())
+      if (!item) {
+        sparseOnly++
+        return
+      }
+      paired++
+      const name = row.Display_lang!.trim()
+      if (!name) {
+        missingName++
+        return
+      }
+      if (name.includes("\uFFFD") || [...name].length > 255)
+        throw new Error("Invalid name for ID " + id)
+      batch.push({
+        ...item,
+        id,
+        name,
+        quality: numberField(row, "OverallQualityID"),
+        level: numberField(row, "ItemLevel"),
+        slot: numberField(row, "InventoryType"),
+      })
+      matched++
+      if (batch.length === 1000) {
+        const full = batch
+        batch = []
+        return write(full)
+      }
+    },
+    detail
+  )
   if (batch.length) await write(batch)
   if (!matched) throw new Error("No matching items")
   return {

@@ -11,6 +11,7 @@ import {
   locked,
   syncLabels,
   syncDetails,
+  completeness,
 } from "./store.ts"
 import { collectLabels, type LabelSource } from "./labels.ts"
 import { collectDetails, type DetailRow, type DetailSource } from "./details.ts"
@@ -20,7 +21,31 @@ import {
   versionOf,
   streamDownload,
   type LabelTable,
+  type Table,
+  listBuilds,
 } from "./wago.ts"
+
+import {
+  historyImport,
+  historyOptions,
+  publishedHistory,
+  historyReserveBytes,
+} from "./history.ts"
+
+const testTables = [
+  "game_builds",
+  "sync_runs",
+  "game_items",
+  "game_item_locales",
+  "game_releases",
+  "game_build_releases",
+  "game_item_classes",
+  "game_item_subclasses",
+  "game_item_qualities",
+  "game_item_inventory_types",
+  "game_item_bind_types",
+  "game_item_details",
+] as const
 
 const item =
   "\ufeffID,ClassID,SubclassID,IconFileDataID\n25,2,7,135274\n35,2,8,0\n36,2,7,\n"
@@ -96,81 +121,45 @@ test("optional item fields can be absent, but required fields and supplied value
   }
 })
 
-test("Wago build discovery validates latest and explicit build membership for six supported products only", async (t) => {
-  const titan = "3.80.2.71312"
-  const anniversary = "2.5.6.71321"
-  const catalogue = {
-    wow: [{ product: "wow", version: "1.0.0.1" }],
-    wowf: [{ product: "wowf", version: "1.0.0.2" }],
-    wow_classic: [{ product: "wow", version: "1.0.0.1" }],
-    wow_classic_titan: [{ product: "wow_classic_titan", version: titan }],
-    wow_anniversary: [{ product: "wow_anniversary", version: anniversary }],
-    // Wago can list an identical build in distinct channels. PTR stays unsupported.
-    wow_classic_era_ptr: [
-      { product: "wow_classic_era_ptr", version: anniversary },
+test("Wago build discovery validates exact Forever membership and rejects all removed products", async (t) => {
+  const catalog = {
+    wowf: [
+      { product: "wowf", version: "1.60.1.71542", is_bgdl: false },
+      { product: "wowf", version: "1.60.1.71619", is_bgdl: false },
     ],
+    wow: [{ product: "wow", version: "12.1.7.71586", is_bgdl: false }],
   }
-  const responses: [string, unknown][] = [
-    ["/api/builds/wow/latest", { product: "wow", version: "1.0.0.1" }],
-    ["/api/builds", catalogue],
-    ["/api/builds/wowf/latest", { product: "wowf", version: "1.0.0.2" }],
-    ["/api/builds", catalogue],
-    [
-      "/api/builds/wow_classic_titan/latest",
-      { product: "wow_classic_titan", version: titan },
-    ],
-    ["/api/builds", catalogue],
-    [
-      "/api/builds/wow_anniversary/latest",
-      { product: "wow_anniversary", version: anniversary },
-    ],
-    ["/api/builds", catalogue],
-    ["/api/builds/wowf/latest", { product: "wow", version: "1.0.0.1" }],
-    ["/api/builds/wowf/latest", { product: "wowf", version: "bad" }],
-    // Latest says anniversary but grouped membership has only its PTR sibling.
-    [
-      "/api/builds/wow_anniversary/latest",
-      { product: "wow_anniversary", version: anniversary },
-    ],
-    ["/api/builds", { ...catalogue, wow_anniversary: [] }],
-    ["/api/builds", catalogue],
-    ["/api/builds", catalogue],
-    ["/api/builds", catalogue],
-    ["/api/builds", catalogue],
-    ["/api/builds", catalogue],
-    ["/api/builds", catalogue],
-  ]
+  let calls = 0
   t.mock.method(globalThis, "fetch", async (input: unknown) => {
-    const next = responses.shift()
-    assert.ok(next)
-    assert.equal(String(input), "https://wago.tools" + next[0])
-    return new Response(JSON.stringify(next[1]), { status: 200 })
+    calls++
+    const path = new URL(String(input)).pathname
+    return Response.json(
+      path.endsWith("/latest")
+        ? { product: "wowf", version: "1.60.1.71619" }
+        : catalog
+    )
   })
-  assert.equal(await latest(), "1.0.0.1")
-  assert.equal(await latest("wowf"), "1.0.0.2")
-  assert.equal(await latest("wow_classic_titan"), titan)
-  assert.equal(await latest("wow_anniversary"), anniversary)
-  await assert.rejects(latest("wowf"), /Unexpected Wago product/)
-  await assert.rejects(latest("wowf"), /Invalid Wago build/)
-  await assert.rejects(latest("wow_anniversary"), /does not belong/)
-  assert.equal(await validateBuild("1.0.0.2", "wowf"), "1.0.0.2")
-  await assert.rejects(validateBuild("1.0.0.1", "wowf"), /does not belong/)
-  await assert.rejects(
-    validateBuild("1.0.0.1", "wow_classic"),
-    /does not belong/
-  )
-  assert.equal(await validateBuild(titan, "wow_classic_titan"), titan)
-  assert.equal(await validateBuild(anniversary, "wow_anniversary"), anniversary)
-  await assert.rejects(
-    validateBuild(anniversary, "wow_classic_titan"),
-    /does not belong/
-  )
-  assert.equal(isProduct("wow_classic_era_ptr"), false)
-  const ptr = "wow_classic_era_ptr" as Product
-  await assert.rejects(latest(ptr), /Invalid Wago product/)
-  await assert.rejects(validateBuild(anniversary, ptr), /Invalid Wago product/)
-  await assert.rejects(validateBuild("../bad", "wowf"), /Invalid Wago build/)
-  assert.equal(responses.length, 0)
+  assert.equal(await latest(), "1.60.1.71619")
+  assert.equal(await validateBuild("1.60.1.71542"), "1.60.1.71542")
+  await assert.rejects(validateBuild("12.1.7.71586"), /does not belong/)
+  const before = calls
+  for (const removed of [
+    "wow",
+    "wow_classic",
+    "wow_classic_era",
+    "wow_classic_titan",
+    "wow_anniversary",
+    "wow_classic_era_ptr",
+  ]) {
+    assert.equal(isProduct(removed), false)
+    await assert.rejects(latest(removed as Product), /Invalid Wago product/)
+    await assert.rejects(
+      validateBuild("1.60.1.71542", removed as Product),
+      /Invalid Wago product/
+    )
+  }
+  assert.equal(calls, before)
+  await assert.rejects(validateBuild("../bad"), /Invalid Wago build/)
 })
 
 test("isolated import, retry, publication, stale updates and rollback", async () => {
@@ -180,13 +169,7 @@ test("isolated import, retry, publication, stale updates and rollback", async ()
     const other = await pool.getConnection()
     try {
       // MySQL temporary tables are connection-local and disappear on disconnect.
-      for (const table of [
-        "game_builds",
-        "sync_runs",
-        "game_items",
-        "game_item_locales",
-        "game_releases",
-      ]) {
+      for (const table of testTables) {
         await conn.query(`CREATE TEMPORARY TABLE tmp_${table} LIKE ${table}`)
         await conn.query(`ALTER TABLE tmp_${table} RENAME TO ${table}`)
       }
@@ -196,7 +179,7 @@ test("isolated import, retry, publication, stale updates and rollback", async ()
           /Another sync/
         )
         await conn.query(
-          "INSERT INTO sync_runs (product, locale, build_id) VALUES ('wow', 'zhCN', 99)"
+          "INSERT INTO sync_runs (product, locale, build_id) VALUES ('wowf', 'zhCN', 99)"
         )
         const first = await ingest(conn, "1.0.0.1", source(), 1)
         const [interrupted] = await conn.query<RowDataPacket[]>(
@@ -240,174 +223,38 @@ test("isolated import, retry, publication, stale updates and rollback", async ()
     await pool.end()
   }
 })
-test("product scopes isolate locks, builds, item IDs, failures and publication", async () => {
+test("isolated Forever sync rejects removed products and preserves legacy data", async () => {
   const { pool } = openDatabase()
-  const fixture = (name: string, extra = false) =>
-    source(
-      extra ? "ID\n25\n26\n" : "ID\n25\n",
-      "ID,Display_lang\n25," + name + "\n" + (extra ? "26,Second item\n" : "")
-    )
   try {
     const conn = await pool.getConnection()
-    const other = await pool.getConnection()
     try {
-      // Both ingestion and publication use temporary tables. The second
-      // connection only exercises session advisory locks; it never writes data.
-      for (const table of [
-        "game_builds",
-        "sync_runs",
-        "game_items",
-        "game_item_locales",
-        "game_releases",
-      ]) {
-        await conn.query(`CREATE TEMPORARY TABLE tmp_${table} LIKE ${table}`)
-        await conn.query(`ALTER TABLE tmp_${table} RENAME TO ${table}`)
-      }
-      await locked(conn, async () => {
-        await assert.rejects(
-          locked(other, async () => {}, "wow"),
-          /Another sync/
-        )
-        assert.equal(
-          await locked(other, async () => "allowed", "wowf"),
-          "allowed"
-        )
+      for (const table of testTables) {
         await conn.query(
-          "INSERT INTO sync_runs (product,locale,build_id) VALUES ('wow','zhCN',99),('wowf','zhCN',99)"
+          "CREATE TEMPORARY TABLE tmp_" + table + " LIKE " + table
         )
-        const retail = await ingest(
-          conn,
-          "1.0.0.1",
-          fixture("Retail item", true),
-          1
-        )
-        const [interrupted] = await conn.query<RowDataPacket[]>(
-          "SELECT product,status FROM sync_runs WHERE build_id=99 ORDER BY product"
-        )
-        assert.deepEqual(
-          interrupted.map((row) => [row.product, row.status]),
-          [
-            ["wow", "failed"],
-            ["wowf", "loading"],
-          ]
-        )
-        await publish(conn, retail.runId, 0)
-        assert.equal(await current(conn, "wowf"), 0)
-        await assert.rejects(
-          publish(conn, retail.runId, 0, "wowf"),
-          /not ready/
-        )
-        await locked(
-          conn,
-          async () => {
-            await assert.rejects(
-              locked(other, async () => {}, "wowf"),
-              /Another sync/
-            )
-            const forever = await ingest(
-              conn,
-              "1.0.0.1",
-              fixture("Forever item"),
-              1,
-              "wowf"
-            )
-            assert.notEqual(forever.runId, retail.runId)
-            assert.equal(
-              (await ingest(conn, "1.0.0.1", fixture("unused"), 1, "wowf"))
-                .runId,
-              forever.runId
-            )
-            await publish(conn, forever.runId, 0, "wowf")
-            assert.equal(await current(conn, "wowf"), forever.runId)
-            assert.equal(await current(conn), retail.runId)
-            await assert.rejects(
-              publish(conn, forever.runId, retail.runId),
-              /not ready/
-            )
-            const [rows] = await conn.query<RowDataPacket[]>(
-              "SELECT b.product,b.version,r.id,t.name,i.class_id FROM game_builds b JOIN sync_runs r ON r.build_id=b.id AND r.product=b.product JOIN game_items i ON i.run_id=r.id JOIN game_item_locales t ON t.run_id=r.id AND t.item_id=i.item_id WHERE b.version='1.0.0.1' AND i.item_id=25 ORDER BY b.product"
-            )
-            assert.deepEqual(
-              rows.map((row) => [
-                row.product,
-                row.version,
-                Number(row.id),
-                row.name,
-                row.class_id,
-              ]),
-              [
-                ["wow", "1.0.0.1", retail.runId, "Retail item", null],
-                ["wowf", "1.0.0.1", forever.runId, "Forever item", null],
-              ]
-            )
-            const [resolved] = await conn.query<RowDataPacket[]>(
-              "SELECT product,status FROM sync_runs WHERE build_id=99 ORDER BY product"
-            )
-            assert.deepEqual(
-              resolved.map((row) => [row.product, row.status]),
-              [
-                ["wow", "failed"],
-                ["wowf", "failed"],
-              ]
-            )
-            await assert.rejects(
-              ingest(conn, "1.0.0.2", fixture("Rejected item"), 2, "wowf"),
-              /Only 1 matches/
-            )
-            assert.equal(await current(conn, "wowf"), forever.runId)
-            assert.equal(await current(conn), retail.runId)
-            const [failed] = await conn.query<RowDataPacket[]>(
-              "SELECT r.id,r.status,i.item_id FROM sync_runs r JOIN game_builds b ON b.id=r.build_id LEFT JOIN game_items i ON i.run_id=r.id WHERE b.product='wowf' AND b.version='1.0.0.2'"
-            )
-            assert.equal(failed[0]?.status, "failed")
-            assert.equal(failed[0]?.item_id, null)
-            await assert.rejects(
-              publish(conn, Number(failed[0]?.id), forever.runId, "wowf"),
-              /not ready/
-            )
-            const replacement = await ingest(
-              conn,
-              "1.0.0.2",
-              fixture("Updated item", true),
-              1,
-              "wowf"
-            )
-            await assert.rejects(
-              publish(conn, replacement.runId, 0, "wowf"),
-              /changed/
-            )
-            assert.equal(await current(conn, "wowf"), forever.runId)
-            await publish(conn, replacement.runId, forever.runId, "wowf")
-            // Historical builds are preserved as independent ready batches.
-            const older = await ingest(
-              conn,
-              "1.0.0.0",
-              fixture("Old item"),
-              1,
-              "wowf"
-            )
-            assert.notEqual(older.runId, replacement.runId)
-            assert.equal(await current(conn, "wowf"), replacement.runId)
-            assert.equal(await current(conn), retail.runId)
-            await publish(conn, forever.runId, replacement.runId, "wowf")
-            assert.equal(await current(conn, "wowf"), forever.runId)
-            assert.equal(await current(conn), retail.runId)
-          },
-          "wowf"
-        )
-        // Releasing one product cannot unlock a still-held different product.
-        assert.equal(
-          await locked(other, async () => "allowed", "wowf"),
-          "allowed"
-        )
-        await assert.rejects(
-          locked(other, async () => {}, "wow"),
-          /Another sync/
-        )
-      })
+        await conn.query("ALTER TABLE tmp_" + table + " RENAME TO " + table)
+      }
+      await conn.query(
+        "INSERT INTO game_builds(id,product,version) VALUES (77,'wow','1.0.0.1')"
+      )
+      await conn.query(
+        "INSERT INTO sync_runs(id,product,locale,build_id,status) VALUES (77,'wow','zhCN',77,'loading')"
+      )
+      await assert.rejects(
+        locked(conn, async () => {}, "wow" as Product),
+        /Unsupported/
+      )
+      await assert.rejects(
+        ingest(conn, "1.0.0.1", source(), 1, "wow" as Product),
+        /Unsupported/
+      )
+      await locked(conn, () => ingest(conn, "1.0.0.1", source(), 1))
+      const [rows] = await conn.query<RowDataPacket[]>(
+        "SELECT status FROM sync_runs WHERE id=77 AND product='wow'"
+      )
+      assert.equal(rows[0]?.status, "loading")
     } finally {
       conn.destroy()
-      other.release()
     }
   } finally {
     await pool.end()
@@ -648,27 +495,18 @@ test("isolated label sync pins product and build, replaces atomically and rolls 
     try {
       // All queried/written catalog tables are connection-local MySQL temporary tables.
       // CREATE ... LIKE copies only schema, never any real published rows.
-      for (const table of [
-        "game_builds",
-        "sync_runs",
-        "game_releases",
-        "game_item_classes",
-        "game_item_subclasses",
-        "game_item_qualities",
-        "game_item_inventory_types",
-        "game_item_bind_types",
-      ]) {
+      for (const table of testTables) {
         await conn.query(`CREATE TEMPORARY TABLE tmp_${table} LIKE ${table}`)
         await conn.query(`ALTER TABLE tmp_${table} RENAME TO ${table}`)
       }
       await conn.query(
-        "INSERT INTO game_builds(id,product,version) VALUES (71,'wow','1.0.0.1'),(72,'wowf','1.0.0.2'),(73,'wow','1.0.0.3')"
+        "INSERT INTO game_builds(id,product,version) VALUES (71,'wowf','1.0.0.1'),(72,'wow','1.0.0.2'),(73,'wowf','1.0.0.3')"
       )
       await conn.query(
-        "INSERT INTO sync_runs(id,build_id,product,locale,status) VALUES (401,71,'wow','zhCN','ready'),(402,72,'wowf','zhCN','ready'),(403,73,'wow','zhCN','ready')"
+        "INSERT INTO sync_runs(id,build_id,product,locale,status) VALUES (401,71,'wowf','zhCN','ready'),(402,72,'wow','zhCN','ready'),(403,73,'wowf','zhCN','ready')"
       )
       await conn.query(
-        "INSERT INTO game_releases(product,locale,run_id) VALUES ('wow','zhCN',401),('wowf','zhCN',402)"
+        "INSERT INTO game_releases(product,locale,run_id) VALUES ('wowf','zhCN',401),('wow','zhCN',402)"
       )
       await conn.query(
         "INSERT INTO game_item_classes VALUES (401,'zhCN',0,'旧名称'),(402,'zhCN',0,'其他产品'),(403,'zhCN',0,'其他批次')"
@@ -691,15 +529,18 @@ test("isolated label sync pins product and build, replaces atomically and rolls 
         requested.push([table, version])
         if (table === "ItemClass") {
           await assert.rejects(
-            locked(other, async () => {}, "wow"),
+            locked(other, async () => {}, "wowf"),
             /Another sync/
           )
-          assert.equal(await locked(other, async () => 42, "wowf"), 42)
+          await assert.rejects(
+            locked(other, async () => 42, "wow" as Product),
+            /Unsupported/
+          )
         }
         yield* download(table)
       })
       assert.deepEqual(result, {
-        product: "wow",
+        product: "wowf",
         locale: "zhCN",
         runId: 401,
         version: "1.0.0.1",
@@ -827,7 +668,7 @@ test("isolated label sync pins product and build, replaces atomically and rolls 
         syncLabels(conn, async function* (table) {
           if (table === "ItemClass")
             await conn.query(
-              "UPDATE game_releases SET run_id=403 WHERE product='wow' AND locale='zhCN'"
+              "UPDATE game_releases SET run_id=403 WHERE product='wowf' AND locale='zhCN'"
             )
           yield* download(table)
         }),
@@ -835,16 +676,19 @@ test("isolated label sync pins product and build, replaces atomically and rolls 
       )
       assert.deepEqual(await snapshot(), ready)
       assert.equal(await current(conn), 403)
-      assert.equal(await current(conn, "wowf"), 402)
+      const [legacy] = await conn.query<RowDataPacket[]>(
+        "SELECT run_id FROM game_releases WHERE product='wow' AND locale='zhCN'"
+      )
+      assert.equal(legacy[0]?.run_id, 402)
       await assert.rejects(
         syncLabels(
           conn,
           async function* () {
             throw new Error("Source unexpectedly called")
           },
-          "wow_classic"
+          "wow" as Product
         ),
-        /No ready published release/
+        /Unsupported/
       )
     } finally {
       conn.destroy()
@@ -1258,25 +1102,18 @@ test("isolated detail sync matches immutable published items, skips unmatched sp
     const other = await pool.getConnection()
     try {
       // Every queried/written catalog table is a connection-local temporary copy of the schema.
-      for (const table of [
-        "game_builds",
-        "sync_runs",
-        "game_releases",
-        "game_items",
-        "game_item_locales",
-        "game_item_details",
-      ]) {
+      for (const table of testTables) {
         await conn.query(`CREATE TEMPORARY TABLE tmp_${table} LIKE ${table}`)
         await conn.query(`ALTER TABLE tmp_${table} RENAME TO ${table}`)
       }
       await conn.query(
-        "INSERT INTO game_builds(id,product,version) VALUES (71,'wow','1.0.0.1'),(72,'wowf','1.0.0.2'),(73,'wow','1.0.0.3')"
+        "INSERT INTO game_builds(id,product,version) VALUES (71,'wowf','1.0.0.1'),(72,'wow','1.0.0.2'),(73,'wowf','1.0.0.3')"
       )
       await conn.query(
-        "INSERT INTO sync_runs(id,build_id,product,locale,status,item_rows,sparse_rows,matched_rows) VALUES (401,71,'wow','zhCN','ready',2,3,2),(402,72,'wowf','zhCN','ready',1,1,1),(403,73,'wow','zhCN','ready',1,1,1)"
+        "INSERT INTO sync_runs(id,build_id,product,locale,status,item_rows,sparse_rows,matched_rows) VALUES (401,71,'wowf','zhCN','ready',2,3,2),(402,72,'wow','zhCN','ready',1,1,1),(403,73,'wowf','zhCN','ready',1,1,1)"
       )
       await conn.query(
-        "INSERT INTO game_releases(product,locale,run_id) VALUES ('wow','zhCN',401),('wowf','zhCN',402)"
+        "INSERT INTO game_releases(product,locale,run_id) VALUES ('wowf','zhCN',401),('wow','zhCN',402)"
       )
       await conn.query(
         "INSERT INTO game_items(run_id,item_id,quality_id,base_item_level,inventory_type) VALUES (401,25,1,1,21),(401,35,NULL,0,0),(402,25,1,2,21),(403,25,1,3,21)"
@@ -1301,14 +1138,17 @@ test("isolated detail sync matches immutable published items, skips unmatched sp
       const output = await syncDetails(conn, async function* (version) {
         assert.equal(version, "1.0.0.1")
         await assert.rejects(
-          locked(other, async () => {}, "wow"),
+          locked(other, async () => {}, "wowf"),
           /Another sync/
         )
-        assert.equal(await locked(other, async () => 42, "wowf"), 42)
+        await assert.rejects(
+          locked(other, async () => 42, "wow" as Product),
+          /Unsupported/
+        )
         yield* detailBytes(fixture)
       })
       assert.deepEqual(output, {
-        product: "wow",
+        product: "wowf",
         locale: "zhCN",
         runId: 401,
         version: "1.0.0.1",
@@ -1424,7 +1264,7 @@ test("isolated detail sync matches immutable published items, skips unmatched sp
       await assert.rejects(
         syncDetails(conn, async function* () {
           await conn.query(
-            "UPDATE game_releases SET run_id=403 WHERE product='wow' AND locale='zhCN'"
+            "UPDATE game_releases SET run_id=403 WHERE product='wowf' AND locale='zhCN'"
           )
           yield* detailBytes(fixture)
         }),
@@ -1432,16 +1272,19 @@ test("isolated detail sync matches immutable published items, skips unmatched sp
       )
       assert.deepEqual(await snapshot(), good)
       assert.equal(await current(conn), 401)
-      assert.equal(await current(conn, "wowf"), 402)
+      const [legacy] = await conn.query<RowDataPacket[]>(
+        "SELECT run_id FROM game_releases WHERE product='wow' AND locale='zhCN'"
+      )
+      assert.equal(legacy[0]?.run_id, 402)
       await assert.rejects(
         syncDetails(
           conn,
           async function* () {
             throw Error("Source called")
           },
-          "wow_classic"
+          "wow" as Product
         ),
-        /No ready published release/
+        /Unsupported/
       )
     } finally {
       conn.destroy()
@@ -1452,153 +1295,141 @@ test("isolated detail sync matches immutable published items, skips unmatched sp
   }
 })
 
-test("isolated new live products ingest, publish, labels and details without cross-product mixing", async () => {
+test("history capacity reserve uses real published rows and conservative observed growth", () => {
+  assert.equal(historyReserveBytes(19470), 97014784)
+  assert.equal(historyReserveBytes(19470, 432), 97014784)
+  assert.equal(historyReserveBytes(19470, 1024), 126920704)
+  assert.throws(() => historyReserveBytes(0), /estimate/)
+  assert.throws(() => historyReserveBytes(19470, NaN), /estimate/)
+  assert.ok(
+    historyOptions().minFreeBytes + historyReserveBytes(19470) > 3312017408
+  )
+})
+
+test("history options and exact catalog metadata fail closed", async (t) => {
+  assert.deepEqual(historyOptions(), { limit: 1, minFreeBytes: 3 * 1024 ** 3 })
+  for (const x of ["0", "6", "-1", "1.5"])
+    assert.throws(() => historyOptions(x))
+  for (const x of ["0", "2", "3.5", "999999"])
+    assert.throws(() => historyOptions(undefined, x))
+  const response = {
+    wowf: [
+      { product: "wowf", version: "1.60.1.71542", is_bgdl: false },
+      { product: "wowf", version: "1.60.1.71619", is_bgdl: false },
+      { product: "wowf", version: "1.60.1.71542", is_bgdl: false },
+    ],
+  }
+  t.mock.method(globalThis, "fetch", async () => Response.json(response))
+  assert.deepEqual(await listBuilds("wowf"), [
+    { version: "1.60.1.71619", isBgdl: false },
+    { version: "1.60.1.71542", isBgdl: false },
+  ])
+  response.wowf.push({
+    product: "wowf",
+    version: "1.60.1.71542",
+    is_bgdl: true,
+  })
+  await assert.rejects(listBuilds("wowf"), /Conflicting/)
+})
+
+test("isolated historical candidate resumes sidecars and never changes the active release", async () => {
   const { pool } = openDatabase()
   try {
     const conn = await pool.getConnection()
-    const other = await pool.getConnection()
     try {
-      // All tables in this test are connection-local, never real publications.
-      for (const table of [
-        "game_builds",
-        "sync_runs",
-        "game_items",
-        "game_item_locales",
-        "game_releases",
-        "game_item_classes",
-        "game_item_subclasses",
-        "game_item_qualities",
-        "game_item_inventory_types",
-        "game_item_bind_types",
-        "game_item_details",
-      ]) {
-        await conn.query(`CREATE TEMPORARY TABLE tmp_${table} LIKE ${table}`)
-        await conn.query(`ALTER TABLE tmp_${table} RENAME TO ${table}`)
+      for (const table of testTables) {
+        await conn.query(
+          "CREATE TEMPORARY TABLE tmp_" + table + " LIKE " + table
+        )
+        await conn.query("ALTER TABLE tmp_" + table + " RENAME TO " + table)
       }
-      const cases = [
-        {
-          product: "wowf",
-          name: "无限测试物品",
-          version: "1.0.0.1",
-          price: "35",
-          label: "Jewelry(OBSOLETE)",
-        },
-        {
-          product: "wow_classic_titan",
-          name: "时光测试物品",
-          version: "3.80.2.71312",
-          price: "36",
-          label: "珠宝",
-        },
-        {
-          product: "wow_anniversary",
-          name: "周年测试物品",
-          version: "2.5.6.71321",
-          price: "36",
-          label: "珠宝",
-        },
-      ] as const
-      const runIds: number[] = []
-      for (const entry of cases) {
-        const { product, version, name, price, label } = entry
-        const run = await locked(
-          conn,
-          async () => {
-            await assert.rejects(
-              locked(other, async () => {}, product),
-              /Another sync/
+      let failLabels = true,
+        calls: string[] = [],
+        reports: unknown[] = []
+      const options = historyOptions("1", "3")
+      const deps = {
+        list: async (_product: Product) => [
+          { version: "1.60.1.71619", isBgdl: false },
+          { version: "1.60.1.71542", isBgdl: false },
+        ],
+        capacity: async (_conn: typeof conn) => ({
+          available: 5 * 1024 ** 3,
+          dataBytes: 100,
+          indexBytes: 100,
+          largestPublishedItems: 19470,
+        }),
+        report: (result: unknown) => reports.push(result),
+        source: async function* (table: Table, build: string) {
+          calls.push(table + ":" + build)
+          if (table === "Item") {
+            yield Buffer.from(
+              "ID,ClassID,SubclassID,IconFileDataID\n25,2,7,135274\n"
             )
-            const another =
-              product === "wow_classic_titan"
-                ? "wow_anniversary"
-                : "wow_classic_titan"
-            assert.equal(await locked(other, async () => true, another), true)
-            const imported = await ingest(
-              conn,
-              version,
-              source(
-                "ID,ClassID,SubclassID,IconFileDataID\n25,2,7,135274\n",
-                `ID,Display_lang,OverallQualityID,ItemLevel,InventoryType\n25,${name},1,2,21\n`
-              ),
-              1,
-              product
-            )
-            await publish(conn, imported.runId, 0, product)
-            return imported.runId
-          },
-          product
-        )
-        runIds.push(run)
-        const dictionary = labelSource({
-          ItemClass: classLabels.replace("宝石", label),
-        })
-        const labels = await syncLabels(
-          conn,
-          (table, build) => {
-            assert.equal(build, version)
-            return dictionary(table)
-          },
-          product
-        )
-        assert.equal(labels.runId, run)
-        const details = await syncDetails(
-          conn,
-          (build) => {
-            assert.equal(build, version)
-            return detailBytes([
-              {
-                ...detail25,
-                Display_lang: name,
-                ItemLevel: "2",
-                BuyPrice: price,
-                MaxDurability: product === "wowf" ? "" : "20",
-                ItemDelay: "1900",
-              },
-            ])
-          },
-          product
-        )
-        assert.equal(details.runId, run)
-        assert.equal(details.matchedRows, 1)
+            return
+          }
+          if (table === "ItemSparse") {
+            for await (const part of detailBytes([detail25]))
+              yield Buffer.from(part)
+            return
+          }
+          if (table === "GlobalStrings" && failLabels)
+            throw Error("fixture failure")
+          for await (const part of labelSource()(table)) yield Buffer.from(part)
+        },
       }
-      assert.equal(new Set(runIds).size, 3)
-      assert.equal(await current(conn), 0)
-      for (const [i, entry] of cases.entries())
-        assert.equal(await current(conn, entry.product), runIds[i])
-      await locked(
-        conn,
-        async () => {
-          await assert.rejects(
-            publish(conn, runIds[1]!, runIds[2]!, "wow_anniversary"),
-            /not ready/
-          )
-        },
-        "wow_anniversary"
+      assert.equal(
+        await historyImport(conn, "wowf", "1.60.1.71542", options, deps),
+        3
       )
-      const [rows] = await conn.query<RowDataPacket[]>(
-        "SELECT b.product,b.version,l.name,d.buy_price,d.max_durability,c.name AS class_name FROM game_releases p JOIN sync_runs r ON r.id=p.run_id JOIN game_builds b ON b.id=r.build_id JOIN game_item_locales l ON l.run_id=r.id AND l.item_id=25 AND l.locale=p.locale JOIN game_item_details d ON d.run_id=r.id AND d.item_id=25 AND d.locale=p.locale JOIN game_item_classes c ON c.run_id=r.id AND c.class_id=3 AND c.locale=p.locale ORDER BY r.id"
+      assert.equal(await current(conn, "wowf"), 0)
+      assert.equal((await publishedHistory(conn, "wowf")).size, 0)
+      assert.equal(calls.filter((x) => x.startsWith("ItemSparse:")).length, 1)
+      const [ready] = await conn.query<RowDataPacket[]>(
+        "SELECT id,matched_rows FROM sync_runs WHERE product='wowf' AND status='ready'"
       )
+      assert.equal(ready.length, 1)
+      assert.deepEqual(await completeness(conn, Number(ready[0]!.id), 1), {
+        base: true,
+        details: true,
+        labels: false,
+      })
+      failLabels = false
+      calls = []
+      await historyImport(conn, "wowf", "1.60.1.71542", options, deps)
       assert.deepEqual(
-        rows.map((row) => [
-          row.product,
-          row.version,
-          row.name,
-          row.buy_price,
-          row.max_durability,
-          row.class_name,
-        ]),
-        cases.map(({ product, version, name, price, label }) => [
-          product,
-          version,
-          name,
-          Number(price),
-          product === "wowf" ? null : 20,
-          label,
-        ])
+        calls.map((x) => x.split(":")[0]),
+        ["ItemClass", "ItemSubClass", "GlobalStrings"]
       )
+      const old = (await publishedHistory(conn, "wowf")).get("1.60.1.71542")
+      assert.equal(old, Number(ready[0]!.id))
+      assert.equal(await current(conn, "wowf"), 0)
+      calls = []
+      await historyImport(conn, "wowf", undefined, options, deps)
+      assert.equal(calls.filter((x) => x.startsWith("ItemSparse:")).length, 1)
+      const newer = (await publishedHistory(conn, "wowf")).get("1.60.1.71619")
+      assert.ok(newer && newer !== old)
+      assert.equal(await current(conn, "wowf"), 0)
+      await locked(conn, () => publish(conn, newer!, 0, "wowf"), "wowf")
+      assert.equal(await current(conn, "wowf"), newer)
+      calls = []
+      await historyImport(conn, "wowf", "1.60.1.71542", options, deps)
+      assert.equal(calls.length, 0)
+      assert.equal(await current(conn, "wowf"), newer)
+      assert.equal(
+        await historyImport(conn, "wowf", "1.60.1.71542", options, {
+          ...deps,
+          capacity: async () => ({
+            available: 1,
+            dataBytes: 0,
+            indexBytes: 0,
+            largestPublishedItems: 19470,
+          }),
+        }),
+        2
+      )
+      assert.equal(reports.length, 9)
     } finally {
       conn.destroy()
-      other.release()
     }
   } finally {
     await pool.end()

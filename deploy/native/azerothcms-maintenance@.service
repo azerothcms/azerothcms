@@ -1,0 +1,10 @@
+[Unit]
+Description=Approved AzerothCMS maintenance %i
+After=network-online.target mysql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/azerothcms-maintenance %i
+TimeoutStartSec=90min
+PrivateTmp=true
+UMask=0077

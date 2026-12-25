@@ -48,7 +48,7 @@ WHERE SCHEMA_NAME = 'azerothcms';
 
 使用 InnoDB、`utf8mb4` 与 UTC 时间。保留原始游戏 ID，版本字符串按原样保存。将一次导入分配给独立批次，同版本重新导入时也能验证新结果后再切换。
 
-- **`game_builds`**　`id` 为内部主键，`(product, version)` 唯一。保留来源版本文本，避免把 `12.1.10` 和 `12.1.9` 当作普通字符串排序。
+- **`game_builds`**　`id` 为内部主键，`(product, version)` 唯一。保留来源版本文本，避免把 `1.60.10` 和 `1.60.9` 当作普通字符串排序。
 - **`sync_runs`**　`id` 为批次主键，关联 `build_id`，记录 `locale`、`status`、开始与完成时间、两表行数、有效关联数和失败摘要。首版每批只含一种语言。
 - **`game_items`**　以 `(run_id, item_id)` 为主键。保存分类、子类、图标文件 ID、品质、基础等级与装备位置。游戏 ID 使用非负整数，缺失属性允许为空。
 - **`game_item_locales`**　主键为 `(run_id, locale, item_id)`，通过 `(run_id, item_id)` 关联基础物品，保存 `name`。另建 `(run_id, locale, name, item_id)` 索引支持名称前缀查询。
@@ -66,10 +66,10 @@ JOIN game_builds b ON b.id = s.build_id AND b.product = r.product
 JOIN game_items i ON i.run_id = s.id
 JOIN game_item_locales t ON t.run_id = i.run_id
   AND t.item_id = i.item_id AND t.locale = r.locale
-WHERE s.status = 'ready' AND r.product = 'wow' AND r.locale = 'zhCN' AND i.item_id = 25;
+WHERE s.status = 'ready' AND r.product = 'wowf' AND r.locale = 'zhCN' AND i.item_id = 25;
 ```
 
-当已发布的批次对应 `12.1.7.71586` 时，样本预期为 `25`、破损的短剑、`135274`。没有发布记录时应报告数据尚未就绪，不能直接取最后写入的批次。
+当已发布的批次对应 `1.60.1.71619` 时，样本预期为 `25`、破损的短剑、`135274`。没有发布记录时应报告数据尚未就绪，不能直接取最后写入的批次。
 
 ## 迁移约定
 
@@ -77,24 +77,18 @@ WHERE s.status = 'ready' AND r.product = 'wow' AND r.locale = 'zhCN' AND i.item_
 
 主站账号只授予所需查询权限，同步账号写入批次与发布记录，结构迁移独立授权。日常运行环境不依赖管理员账号。详细导入规则见 [Wago 数据同步](/sync)。
 
-## v0.6 物品分类与品质字典（开发计划）
+## 无限服版本隔离
 
-遵循先文档后实现：新增独立字典表，不修改既有物品、发布指针与导入批次的语义。三张表分别为 game_item_classes（run_id、locale、class_id），game_item_subclasses（run_id、locale、class_id、subclass_id），game_item_qualities（run_id、locale、quality_id）；括号内字段为联合主键。每表保存来源中文名称，名称长度不超过 255；复合外键 (run_id, locale) 引用 sync_runs，防止字典跨批次与语言拼接。使用非负整数 ID，零是有效值。保留物品原始 ID，缺少映射显示数值而不是猜测或借用其他版本的文字。
+公共读取、同步和发布入口只接受 `wowf`、`zhCN`。现有表仍保留 product 作为复合外键及来源标识，不需要破坏性删除已有其他来源的数据；它们不再对外显示、不再同步，也不能通过旧参数读取。
 
-同一已发布 ready 批次的字典可独立补充。同步使用现有产品/语言并发锁，完整读取和验证所有三个源之后，在一个事务内按 run_id、locale 删除并插入该批字典；失败时回滚全部，不能修改其他批次、产品、物品行或发布指针。迁移为新增表，不自动迁移或改写生产数据。先在隔离 MySQL 数据库验证外键、唯一键、回滚、缺失映射和跨产品隔离；然后本机四版本真实数据验收，生产迁移另行安排。
+新增 game_build_releases，主键为 (product, locale, build_id)，关联同一 run 的四列复合唯一键。当前 game_releases 指针与历史正式发布目录分离；迁移仅将已正式发布的无限服批次反填，未发布的 ready 不自动公开。完整 Build 快照仍由 runId 隔离。历史导入只写历史目录，不修改当前指针；当前晋升原子更新两者。精确查询与短 Build 唯一解析都仅选择正式发布且 ready 的目录行。参见[历史设计](/builds)。
 
-已在随机隔离 schema 上验证 0000 到 0001_item_labels 升级、旧物品与发布记录保留、两次 migrate 幂等、8 张 InnoDB/utf8mb4 表、数据库测试 6/6；本机开发数据库已完成迁移。生产环境仍须按发布流程预先备份、迁移及确认后再切换版本。
+## 字典与物品详情
 
-## v0.7 扩展物品详情（开发计划）
+- game_item_classes、game_item_subclasses、game_item_qualities 按 run_id、locale 关联分类、子类与品质；未映射名称保留 NULL。
+- game_item_details 为同批次的可选详情 sidecar，包含需求等级、堆叠、携带限制、基础铜币价格、商人堆叠、耐久、延迟、描述；缺源字段为 NULL，0 和合法负值保持原值。
+- game_item_inventory_types 与 game_item_bind_types 按同批次、语言保存实际标签；装备位置 1–28 与绑定 1–4 来自验证过的精确 Build。绑定 0 不显示绑定名称。bonding、damage_type 及五对 min/max 伤害均为可空原始值；无限服实测 1.60.1.71619 缺直接伤害数组与耐久列，不猜伤害、DPS 或耐久，未来 Build 按真实表头解析。
+- v0.11 前的本机证据：无限服 1.60.1.71619 run12 有19,470 条物品与详情，17个分类、99个子类、9个品质、28个槽位、4个绑定标签。历史版本需独立验收，不能把这些计数当作每版固定值。
+- 补充字典和详情必须在目标批次/语言独立事务完成，按原物品ID、名称、品质、装备位置及计数核验，不跨 Build 补值。读取先确定正式发布指针，再按不可变 runId 读取完整范围。
 
-添加 game_item_details 侧表，联合主键 (run_id, locale, item_id)，复合外键 (run_id, item_id) 引用 game_items，(run_id, locale) 引用 sync_runs。字段 required_level（signed int，源 int8），stackable、max_count（signed int32），buy_price、sell_price、vendor_stack_count、max_durability（unsigned int32），item_delay（unsigned int16），description（可空 TEXT，UTF-8 不超过 16 KiB，保留源空字符串与缺列 NULL 的区别）。所有属性允许 NULL；保留原始 0 与负数，不推测哨兵语义。原五表、字典及发布指针语义不变；仅详情读取新增侧表，列表无需加入详情。无详情行时返回 details:null。
-
-迁移只新增表及外键。同步与既有产品/语言锁一致；补充当前 ready 批次，不触碰其他批次、原物品、计数或发布指针。隔离测试包含旧迁移至新迁移、空值、整数边界、跨批次产品/语言、外键、幂等、事务回滚、发布竞争及原有搜索 API 回归。生产需独立备份、迁移、同步和人工批准。
-
-已通过随机隔离 schema 的 0000/0001→0002 增量迁移及重复迁移测试，9 张 InnoDB/utf8mb4 表。旧物品、标签与发布指针完整保留，详情空行与无行区分；数据库测试 7/7，同步测试 13/13。
-
-## v0.10 装备位置、绑定与直接基础伤害（开发计划）
-
-逐个核实六个真实版本后，新增 game_item_inventory_types（run_id,locale,inventory_type,name）与 game_item_bind_types（run_id,locale,bonding,name），联合主键及同批次-语言外键。扩展现有 game_item_details 的 bonding、damage_type（源 u8）及 min_damage_0..4、max_damage_0..4（源 u16），全部可空；旧记录新增字段 NULL，不填伪造值。四种提供直接伤害数组的产品按源保存五对值，Retail/Forever 缺少列则 NULL。零有效，任何未知绑定值保留原始 ID。列表 API 不增字段；详情附加 inventoryTypeName nullable、details.bindingName nullable、bonding、damageType 与 damageRanges（五个 min/max nullable 对，完全无源时 null），保留之前全部字段、版本隔离与无 sidecar 情况。新增迁移须先隔离验收，再本机回填；生产独立备份、明确批准，旧版可继续读取添加型 schema。
-
-0003 隔离迁移与重复执行已通过，旧九张表和发布指针不变，新增两表与十二字段；数据库8/8、同步16/16合计24项回归通过。本机六个已发布批次均回填完成，明细385494条，原三张字典860条、新装备位置168条、绑定24条。
+生产迁移使用独立审核清单及固定哈希；不因本阶段缩小产品范围而执行未批准的删除操作。服务账号最小权限与部署步骤见[运维](/operations)。

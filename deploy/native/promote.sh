@@ -37,14 +37,14 @@ source_git() { as_user azrequest git --git-dir="$repo" "$@"; }
 source_git init --bare
 source_git -c fetch.fsckObjects=true fetch --no-tags --depth=1 "$mirror" refs/heads/main
 [[ $(source_git rev-parse 'FETCH_HEAD^{commit}') == "$sha" ]] || die "Superseded SHA"
-[[ $(source_git rev-parse "$sha:packages/database/migrations") == dcf2aba68afc31d48dcacf76643ce97dea42cd90 ]] || die "Unapproved migration tree"
+[[ $(source_git rev-parse "$sha:packages/database/migrations") == 077bbf7037fc340938f267aa0e9700c5f54161b2 ]] || die "Unapproved migration tree"
 release="$root/releases/$sha"
 for marker in .deploy-ready .release-sha; do
   [[ $(deploy cat "$release/$marker") == "$sha" ]] || die "Release not prepared"
 done
 deploy diff -qr --no-dereference "$worker/packages/database/migrations" "$release/packages/database/migrations"
 case "$old" in
-  4250217e481966ad065e2acb20394e145685cd51|b8b2950947658c78bdb136d52e90634099b242db) ;;
+  4250217e481966ad065e2acb20394e145685cd51|b8b2950947658c78bdb136d52e90634099b242db|360a9497e050204f95464325982382693b0944f2|4ad93946639a6989ed5f109fce44d32a690fa151) ;;
   *) deploy diff -qr --no-dereference "$worker/packages/database/migrations" "$root/releases/$old/packages/database/migrations" ;;
 esac
 manifest=$(source_git show "$sha:deploy/native/products.txt" | head -c 1025)
@@ -92,4 +92,6 @@ printf 'COMMIT\n' >&"${SYNC[1]}"
 wait "$sync_pid" || die "Check database pointers before retrying"
 active "$sha" && health || die "Check database pointers before retrying"
 undo=false
+printf "%s\n" "$sha" > "$etc/verified-release.next"
+mv -T "$etc/verified-release.next" "$etc/verified-release"
 echo "Healthy $sha"

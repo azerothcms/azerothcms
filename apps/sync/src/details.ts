@@ -31,7 +31,7 @@ const damageFields = [
   ...damageIndices.map((i) => "MaxDamage_" + i),
 ]
 
-const fields = [
+export const detailFields = [
   "ID",
   "Display_lang",
   "OverallQualityID",
@@ -66,7 +66,7 @@ function numeric(row: CsvRow, key: string, min: number, max: number) {
   return number
 }
 
-function detailRow(row: CsvRow, id: number): DetailRow {
+export function detailRow(row: CsvRow, id: number): DetailRow {
   const name = row.Display_lang!.trim()
   if (name.includes("\uFFFD") || [...name].length > 255)
     throw new Error("Invalid name for ID " + id)
@@ -122,6 +122,19 @@ async function* utf8(source: DetailSource) {
   if (end) yield end
 }
 
+export function validateDetailHeaders(headers: string[]) {
+  for (const key of detailFields) {
+    const count = headers.filter((header) => header === key).length
+    if (count > 1 || (!count && (key === "ID" || key === "Display_lang")))
+      throw new Error("Invalid ItemSparse header: " + key)
+  }
+  const damageColumns = damageFields.filter((field) =>
+    headers.includes(field)
+  ).length
+  if (damageColumns !== 0 && damageColumns !== damageFields.length)
+    throw new Error("Incomplete ItemSparse damage columns")
+}
+
 export async function collectDetails(
   source: DetailSource,
   expectedRows: number,
@@ -134,17 +147,10 @@ export async function collectDetails(
     skip_empty_lines: true,
     max_record_size: 1024 * 1024,
     columns: (headers: string[]) => {
-      for (const key of fields) {
-        const count = headers.filter((header) => header === key).length
-        if (count > 1 || (!count && (key === "ID" || key === "Display_lang")))
-          throw new Error("Invalid ItemSparse header: " + key)
-      }
-      const damageColumns = damageFields.filter((field) =>
-        headers.includes(field)
-      ).length
-      if (damageColumns !== 0 && damageColumns !== damageFields.length)
-        throw new Error("Incomplete ItemSparse damage columns")
-      return headers.map((header) => (fields.includes(header) ? header : false))
+      validateDetailHeaders(headers)
+      return headers.map((header) =>
+        detailFields.includes(header) ? header : false
+      )
     },
   })
   const seen = new Set<number>()

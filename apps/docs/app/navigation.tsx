@@ -21,6 +21,7 @@ const pages = [
   ["/architecture", "架构与边界", Layers],
   ["/database", "MySQL 数据模型", Database],
   ["/sync", "Wago 数据同步", RefreshCw],
+  ["/builds", "历史 Build 目录", Layers],
   ["/api", "物品查询接口", Braces],
   ["/frontend", "页面与组件", PanelsTopLeft],
   ["/contributing", "协作与提交", GitCommitHorizontal],

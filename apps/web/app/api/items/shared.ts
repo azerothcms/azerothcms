@@ -1,4 +1,4 @@
-import { getReleases, type PublishedRelease } from "@/lib/game-data"
+import { getBuild, getReleases, type PublishedRelease } from "@/lib/game-data"
 import { parseItemList } from "@/lib/item-query"
 
 export function json(body: unknown, status = 200) {
@@ -44,10 +44,36 @@ export async function catalogRequest(request: Request) {
     return {
       response: error(400, "INVALID_ARGUMENT", input.reason, input.field),
     } as const
-  const catalog = await getReleases()
-  if (catalog.status === "unavailable")
-    return { response: unavailable() } as const
-  const release = catalog.releases.find((row) => row.product === input.product)
+  let release: PublishedRelease | undefined
+  if (input.build !== undefined) {
+    const selected = await getBuild(input.product, input.build)
+    if (selected.status === "unavailable")
+      return { response: unavailable() } as const
+    if (selected.status === "ambiguous")
+      return {
+        response: error(
+          400,
+          "INVALID_ARGUMENT",
+          "短 Build 编号不唯一，请指定完整版本。",
+          "build"
+        ),
+      } as const
+    if (selected.status !== "ready")
+      return {
+        response: error(
+          404,
+          "BUILD_NOT_PUBLISHED",
+          "该 Build 未正式发布。",
+          "build"
+        ),
+      } as const
+    release = selected.release
+  } else {
+    const catalog = await getReleases()
+    if (catalog.status === "unavailable")
+      return { response: unavailable() } as const
+    release = catalog.releases.find((row) => row.product === input.product)
+  }
   if (!release)
     return {
       response: error(503, "DATA_NOT_READY", "所选游戏版本暂无已发布数据。"),

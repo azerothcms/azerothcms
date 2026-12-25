@@ -1,0 +1,10 @@
+[Unit]
+Description=Check AzerothCMS wowf historical queue
+
+[Timer]
+OnActiveSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

@@ -5,11 +5,13 @@ import {
   productPath,
   type ProductRoutePath,
 } from "./product-query.ts"
+import { parseBuild } from "./build-query.ts"
 import { parseSearchQuery } from "./search-query.ts"
 
 type Params = Record<string, string | string[] | undefined>
 type ItemLink = {
   product: Product
+  build?: string
   query?: string
   page?: number
   pageSize?: number
@@ -38,9 +40,11 @@ function invalid(field: string, reason: string) {
 
 export function parseItemList(params: Params) {
   const product = parseProduct(params.product)
-  if (!product.valid) return invalid("product", "游戏版本无效。")
+  if (!product.valid) return invalid("product", "仅支持无限服（wowf）。")
   if (params.locale !== undefined && params.locale !== DEFAULT_LOCALE)
     return invalid("locale", "仅支持简体中文 zhCN。")
+  const build = parseBuild(params.build)
+  if (!build.valid) return invalid("build", "无效的 Build 参数。")
   const search = parseSearchQuery(params.q)
   if (!search.valid) return invalid("q", search.reason)
   const page =
@@ -63,6 +67,7 @@ export function parseItemList(params: Params) {
   return {
     valid: true as const,
     product: product.product,
+    ...(build.build !== undefined ? { build: build.build } : {}),
     query: /^\d+$/.test(search.query)
       ? String(Number(search.query))
       : search.query,
@@ -85,7 +90,7 @@ function itemHref(path: ProductRoutePath, input: ItemLink) {
     params.set("pageSize", String(input.pageSize))
   if (input.runId !== undefined) params.set("runId", input.runId)
   const search = params.toString()
-  const target = productPath(path, input.product)
+  const target = productPath(path, input.product, input.build)
   return search ? target + "?" + search : target
 }
 

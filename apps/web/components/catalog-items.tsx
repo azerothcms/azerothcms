@@ -21,30 +21,32 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@workspace/ui/components/empty"
+import { BuildNavigation } from "@/components/build-navigation"
 import { ItemFilters } from "@/components/item-filters"
 import {
   ItemPagination,
   VersionChangedAlert,
 } from "@/components/item-list-navigation"
 import { ItemSearch } from "@/components/item-search"
-import { ProductNavigation } from "@/components/product-navigation"
-import { getItemLabelOptions, getReleases, searchItems } from "@/lib/game-data"
+import { getItemLabelOptions, getCatalog, searchItems } from "@/lib/game-data"
 import { itemDetailHref, parseItemList } from "@/lib/item-query"
 import type { PageSearchParams } from "@/lib/product-query"
 import { parseSearchQuery } from "@/lib/search-query"
 
 export async function CatalogItems({
   product,
+  build,
   params,
 }: {
   product: Product
+  build?: string
   params: PageSearchParams
 }) {
-  const input = parseItemList({ ...params, product })
+  const input = parseItemList({ ...params, product, build })
   const search = parseSearchQuery(params.q)
   const query = search.valid ? search.query : ""
-  const catalog = await getReleases()
-  const release = catalog.releases.find((row) => row.product === product)
+  const catalog = await getCatalog(product, build)
+  const release = catalog.release
   const stale =
     input.valid &&
     release &&
@@ -68,24 +70,24 @@ export async function CatalogItems({
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
       <div className="flex flex-col gap-2">
-        <h1 className="text-3xl font-semibold tracking-tight">物品数据库</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">
+          无限服物品数据库
+        </h1>
         <p className="text-muted-foreground">
           按名称前缀、物品 ID、品质 ID 或类别 ID 查找当前版本的游戏数据。
         </p>
       </div>
-      <div className="flex justify-start">
-        <ProductNavigation
-          releases={catalog.releases}
-          catalogStatus={catalog.status}
-          product={product}
-          path="/items"
-          query={query}
-        />
-      </div>
+      <BuildNavigation
+        product={product}
+        path="/items"
+        query={query}
+        build={build}
+      />
       <div className="flex w-full max-w-2xl flex-col gap-4">
         <ItemSearch
-          key={product + ":" + query}
+          key={product + ":" + (build ?? "") + ":" + query}
           product={product}
+          build={build}
           query={query}
           quality={input.valid ? input.quality : undefined}
           classId={input.valid ? input.classId : undefined}
@@ -97,14 +99,16 @@ export async function CatalogItems({
             input.valid
               ? [
                   product,
+                  build,
                   input.query,
                   input.quality,
                   input.classId,
                   input.pageSize,
                 ]
-              : [product]
+              : [product, build]
           )}
           product={product}
+          build={build}
           query={query}
           quality={input.valid ? input.quality : undefined}
           classId={input.valid ? input.classId : undefined}
@@ -129,7 +133,9 @@ export async function CatalogItems({
           <CircleAlert />
           <AlertTitle>
             {!release && catalog.status === "ready"
-              ? "暂无已发布的物品数据"
+              ? build
+                ? "该 Build 尚未正式发布"
+                : "暂无已发布的物品数据"
               : "数据暂时不可用"}
           </AlertTitle>
           <AlertDescription>

@@ -23,25 +23,44 @@ import {
   CardTitle,
 } from "@workspace/ui/components/card"
 import { ItemSearch } from "@/components/item-search"
-import { ProductNavigation } from "@/components/product-navigation"
-import { getReleases } from "@/lib/game-data"
-import { productHref } from "@/lib/product-query"
+import { getCatalog } from "@/lib/game-data"
+import { BuildNavigation } from "@/components/build-navigation"
+import { VersionChangedAlert } from "@/components/item-list-navigation"
+import { parseItemList } from "@/lib/item-query"
+import { parseSearchQuery } from "@/lib/search-query"
+import { productHref, type PageSearchParams } from "@/lib/product-query"
 
-export async function CatalogHome({ product }: { product: Product }) {
-  const catalog = await getReleases()
-  const release = catalog.releases.find((row) => row.product === product)
+export async function CatalogHome({
+  product,
+  build,
+  params = {},
+}: {
+  product: Product
+  build?: string
+  params?: PageSearchParams
+}) {
+  const catalog = await getCatalog(product, build)
+  const release = catalog.release
+  const input = parseItemList({ ...params, product, build })
+  const search = parseSearchQuery(params.q)
+  const query = search.valid ? search.query : ""
+  const stale =
+    input.valid &&
+    release &&
+    input.runId !== undefined &&
+    input.runId !== String(release.runId)
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-12 px-4 py-12 sm:px-6 sm:py-20">
       <section className="mx-auto flex w-full max-w-2xl flex-col gap-6 text-center">
-        <ProductNavigation
-          releases={catalog.releases}
-          catalogStatus={catalog.status}
+        <BuildNavigation
           product={product}
+          build={build}
           path="/"
+          query={query}
         />
         <div className="flex flex-col gap-3">
           <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
-            探索艾泽拉斯的游戏数据
+            探索魔兽世界无限服
           </h1>
           <p className="text-base text-pretty text-muted-foreground sm:text-lg">
             查找魔兽世界物品，了解游戏版本与数据来源。一切查询均基于已发布的真实游戏数据。
@@ -52,13 +71,13 @@ export async function CatalogHome({ product }: { product: Product }) {
             <Badge variant="secondary">{PRODUCTS[product]}</Badge>
           </div>
         )}
-        <ItemSearch product={product} />
+        <ItemSearch product={product} build={build} query={query} />
         <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground">
           <span>快捷查询</span>
           {[25, 35, 36].map((id) => (
             <Link
               key={id}
-              href={productHref("/items", product, String(id))}
+              href={productHref("/items", product, String(id), build)}
               className={buttonVariants({ variant: "outline", size: "sm" })}
             >
               #{id}
@@ -66,7 +85,14 @@ export async function CatalogHome({ product }: { product: Product }) {
           ))}
         </div>
       </section>
-      {release ? (
+      {!input.valid ? (
+        <Alert variant="destructive">
+          <AlertTitle>搜索条件无效</AlertTitle>
+          <AlertDescription>{input.reason}</AlertDescription>
+        </Alert>
+      ) : stale ? (
+        <VersionChangedAlert input={input} />
+      ) : release ? (
         <section
           aria-labelledby="catalog-title"
           className="flex flex-col gap-4"
@@ -76,7 +102,7 @@ export async function CatalogHome({ product }: { product: Product }) {
               数据目录
             </h2>
             <span className="text-sm text-muted-foreground">
-              当前批次 #{release.runId}
+              发布批次 #{release.runId}
             </span>
           </div>
           <div className="grid gap-4 md:grid-cols-3">
@@ -94,7 +120,12 @@ export async function CatalogHome({ product }: { product: Product }) {
               </CardContent>
               <CardFooter>
                 <Link
-                  href={productHref("/items", release.product)}
+                  href={productHref(
+                    "/items",
+                    release.product,
+                    undefined,
+                    build
+                  )}
                   className={buttonVariants({ variant: "ghost" })}
                 >
                   浏览物品 <ArrowRight data-icon="inline-end" />
@@ -106,7 +137,7 @@ export async function CatalogHome({ product }: { product: Product }) {
                 <CardTitle className="flex items-center gap-2">
                   <Layers aria-hidden /> 游戏版本
                 </CardTitle>
-                <CardDescription>当前公开数据的版本</CardDescription>
+                <CardDescription>所选 Build 的精确版本</CardDescription>
               </CardHeader>
               <CardContent>
                 <p className="text-2xl font-semibold break-all tabular-nums">
@@ -142,7 +173,9 @@ export async function CatalogHome({ product }: { product: Product }) {
           <CircleAlert />
           <AlertTitle>
             {catalog.status === "ready"
-              ? "暂无已发布的物品数据"
+              ? build
+                ? "该 Build 尚未正式发布"
+                : "暂无已发布的物品数据"
               : "暂时无法连接游戏数据库"}
           </AlertTitle>
           <AlertDescription>

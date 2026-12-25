@@ -1,0 +1,21 @@
+[Unit]
+Description=AzerothCMS wowf history, one Build
+After=network-online.target mysql.service
+ConditionPathExists=/etc/azerothcms/history.approved
+
+[Service]
+Type=oneshot
+User=azpublisher
+Group=azpublisher
+WorkingDirectory=/opt/azerothcms-publisher
+EnvironmentFile=/etc/azerothcms/publisher.env
+ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 75 /etc/azerothcms/promotion.lock /opt/nvm/versions/node/v26.15.1/bin/node /opt/azerothcms-publisher/deploy/native/history-worker.mjs
+SuccessExitStatus=75
+StateDirectory=azerothcms-history
+StateDirectoryMode=0700
+TimeoutStartSec=55min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077

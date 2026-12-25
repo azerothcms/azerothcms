@@ -4,7 +4,6 @@ import {
   DEFAULT_LOCALE,
   DEFAULT_PRODUCT,
   isProduct,
-  type Product,
 } from "@workspace/database/products"
 import {
   openDatabase,
@@ -20,27 +19,94 @@ import {
   syncLabels,
   syncDetails,
 } from "./store.ts"
-import { latest, validateBuild, download, streamDownload } from "./wago.ts"
+import {
+  historyAttempts,
+  historyImport,
+  historyOptions,
+  publishedHistory,
+} from "./history.ts"
+import {
+  latest,
+  validateBuild,
+  download,
+  streamDownload,
+  listBuilds,
+} from "./wago.ts"
 
 // Conservative first-import floors per catalog; later builds also use the
 // same-product published baseline to detect unexpectedly truncated imports.
-const minimumRows: Record<Product, number> = {
-  wow: 100_000,
-  wow_classic: 20_000,
-  wow_classic_era: 5_000,
-  wowf: 5_000,
-  wow_classic_titan: 5_000,
-  wow_anniversary: 5_000,
-}
+const minimumRows = 5_000
 
 async function main() {
   const { values, positionals } = parseArgs({
-    options: { product: { type: "string", default: DEFAULT_PRODUCT } },
+    options: {
+      product: { type: "string", default: DEFAULT_PRODUCT },
+      limit: { type: "string" },
+      "min-free-gib": { type: "string" },
+    },
     allowPositionals: true,
   })
   const product = values.product
   if (!isProduct(product)) throw new Error("Unknown product")
   const [command, value, expected, ...extra] = positionals
+  if (command === "history") {
+    if (
+      (value !== "list" && value !== "import") ||
+      extra.length ||
+      (value === "list" && (expected || values.limit || values["min-free-gib"]))
+    )
+      throw new Error(
+        "Usage: history list | history import [version] [--limit 1-5] [--min-free-gib 3+] --product <code>"
+      )
+    const { pool } = openDatabase()
+    try {
+      const conn = await pool.getConnection()
+      try {
+        if (value === "list") {
+          const builds = await listBuilds(product),
+            published = await publishedHistory(conn, product),
+            attempts = await historyAttempts(conn, product)
+          console.log(
+            JSON.stringify({
+              product,
+              count: builds.length,
+              published: published.size,
+              builds: builds.map((row) => ({
+                ...row,
+                runId: published.get(row.version) ?? null,
+                attempt: attempts.get(row.version) ?? null,
+                status: published.has(row.version)
+                  ? "published"
+                  : attempts.has(row.version)
+                    ? attempts.get(row.version)?.status === "failed"
+                      ? "retry"
+                      : "candidate"
+                    : "pending",
+              })),
+            })
+          )
+        } else {
+          if (expected && values.limit)
+            throw new Error(
+              "Explicit history version cannot be combined with --limit"
+            )
+          process.exitCode = await historyImport(
+            conn,
+            product,
+            expected,
+            historyOptions(values.limit, values["min-free-gib"])
+          )
+        }
+      } finally {
+        conn.release()
+      }
+    } finally {
+      await pool.end()
+    }
+    return
+  }
+  if (values.limit || values["min-free-gib"])
+    throw new Error("History options require history import")
   if (command === "latest" && !value) return console.log(await latest(product))
   const importing = command === "import" && !expected
   const labeling = command === "labels" && !value
@@ -107,7 +173,7 @@ async function main() {
               conn,
               version,
               (table) => download(table, version),
-              minimumRows[product],
+              minimumRows,
               product
             )
           )

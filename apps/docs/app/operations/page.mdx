@@ -50,7 +50,7 @@ pnpm --filter docs start
 
 GitHub `main` → CI（冻结 lockfile、类型检查、lint、数据库/同步测试、Web/Docs 生产构建）→ 受保护 production 环境 → SSH 专用最小权限账号 → GitHub runner 打包确切 Git SHA 的 Linux 构建与依赖、迁移工具及源码，执行重新解包冒烟检查 → SSH 上传至服务器独立 release 目录，校验 SHA256 和长度后解包 → 本机健康检查 → 原子切换 current 指针并重启 systemd → 经 `https://db.lei.cool` 验证。构建或健康检查失败绝不覆盖上一可用 release；保留上一 SHA 以支持回滚。生产数据库迁移要求先备份并确认向后兼容，不把应用回滚等同于数据库回滚。
 
-按 [Caddy 官方 Debian 安装文档](https://caddyserver.com/docs/install) 使用官方原生软件包和 systemd 服务，保留已有 Caddyfile 的其他站点。为 `db.lei.cool` 新增独立站点块，反代 `127.0.0.1:3000`。配置后执行 `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`，验证通过才 `systemctl reload caddy`。Caddy [自动 HTTPS](https://caddyserver.com/docs/automatic-https) 负责证书申请、续期和 HTTP 跳转；确认 DNS 与 80/443 可达。Docs 服务独立运行在回环 3001，是否公开及单独域名由用户确定。Wago 同步作为独立按需/定时任务，不因每次提交重导所有产品；发布指针仍经过质量门槛。
+按 [Caddy 官方 Debian 安装文档](https://caddyserver.com/docs/install) 使用官方原生软件包和 systemd 服务，保留已有 Caddyfile 的其他站点。为 `db.lei.cool` 新增独立站点块，反代 `127.0.0.1:3000`。配置后执行 `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`，验证通过才 `systemctl reload caddy`。Caddy [自动 HTTPS](https://caddyserver.com/docs/automatic-https) 负责证书申请、续期和 HTTP 跳转；确认 DNS 与 80/443 可达。Docs 服务独立运行在回环 3001，是否公开及单独域名由用户确定。Wago 同步作为独立按需/定时任务，不因每次提交重导全部数据；发布指针仍经过质量门槛。
 
 GitHub Actions 仅允许受信任 main 的生产部署，使用固定主机公钥校验（不能禁用 StrictHostKeyChecking），凭据存 [GitHub Environments / Secrets](https://docs.github.com/en/actions/concepts/workflows-and-actions/deployment-environments)，部署互斥，不给 SSH 账号不必要的 root 权限。首次服务器准备手工确认后执行；后续每次 main 推送自动完成构建和部署。当前尚未连接服务器、安装软件、设置凭据或配置 DNS，本节是已确认目标，不代表线上已部署。
 
@@ -75,7 +75,7 @@ db.lei.cool {
 
 1. 管理员创建 azweb（无交互 shell）与 azdeploy（专用 SSH 用户）账号；让 azdeploy 可写 /www/azerothcms、releases 与临时上传包，azweb 仅可读取构建产物。目录使用 azweb 组和 setgid；禁止赋予 azdeploy 任意 sudo。
 2. 在 /etc/azerothcms/web.env 写入仅允许 SELECT 的 DATABASE_URL，由 root 以 0600 保存并经 systemd EnvironmentFile 注入。同步和迁移分别用单独的写入账号和迁移账号，凭据不进入仓库与日志。
-3. 管理员安装 root 所有的 service/脚本和 sudoers 文件，先用 visudo -cf 检查，systemctl daemon-reload。首次 prepare 目标 SHA、校验包长度和 SHA256 后从该目录完成数据库迁移及游戏数据导入，按各产品 status 的真实 ready ID 发布，最后 deploy 相同 SHA。默认网站健康检查要求正式服已发布。
+3. 管理员安装 root 所有的 service/脚本和 sudoers 文件，先用 visudo -cf 检查，systemctl daemon-reload。首次 prepare 目标 SHA、校验包长度和 SHA256 后从该目录完成数据库迁移及游戏数据导入，按 wowf status 的真实 ready ID 发布，最后 deploy 相同 SHA。默认网站健康检查要求 wowf 已发布。
 4. 合并 Caddy 站点配置、先验证再 reload，并从公网检查 HTTPS。独立确认 SSH host key、创建专用密钥并设置 GitHub production Secrets，只有首次部署完成后才开启 DEPLOY_ENABLED。
 5. 服务器 release 不自动删除。保留当前和上一个已验证版本，定期人工检查磁盘与备份后只清理由自己确认不再需要的旧 SHA 目录。
 
@@ -84,7 +84,7 @@ db.lei.cool {
 
 - GitHub Actions 在 Ubuntu x86_64、Node 26.15.1/pnpm 11.25.0 上执行依赖安装、全部检查和 Web/Docs 构建。
 - deploy/native/pack.sh 从精确 Git SHA 归档源码，附带已装好的 Linux node_modules 和构建输出；检查依赖软链接只指向包内，重新解包并验证数据库连接、同步 status 及网站启动。归档与 SHA256 存为同次 Actions artifact，不推送凭据或数据库。
-- 同次流水线的 production job 下载验证产物，用固定主机公钥、专用受限 SSH 密钥向服务器发送归档标准输入；服务端限制 2 GiB，验证实际字节数、SHA256、提交标记及构建文件，完整解包后才执行原子切换及健康检查。服务器本身不执行 git fetch、pnpm install 或构建。通过 CI 的 prepare 模式可先解包而不启动网站，管理员先完成迁移及首次正式服数据发布，再手工 deploy 同一 SHA。
+- 同次流水线的 production job 下载验证产物，用固定主机公钥、专用受限 SSH 密钥向服务器发送归档标准输入；服务端限制 2 GiB，验证实际字节数、SHA256、提交标记及构建文件，完整解包后才执行原子切换及健康检查。服务器本身不执行 git fetch、pnpm install 或构建。通过 CI 的 prepare 模式可先解包而不启动网站，管理员先完成迁移及首次 wowf 数据发布，再手工 deploy 同一 SHA。
 - GitHub repository variables: DEPLOY_ENABLED 默认未开启，DEPLOY_MODE 可设 prepare（首次，仅解包）或 receive（自动部署），DEPLOY_HOST 和 DEPLOY_PORT 优先读取 Secrets，兼容原有 Variables；SSH secrets 仍为 DEPLOY_SSH_KEY 和 DEPLOY_KNOWN_HOSTS。部署前从 GitHub API 核对目标 SHA 仍是 main 最新提交。
 - 也可在 Windows 下载同次 Actions artifact，并通过 SCP 传给服务器的管理员（非受限 GitHub SSH 密钥），在服务器用 azdeploy 执行 deploy/native/deploy.sh prepare SHA SHA256 size 并从归档 stdin 读取。线上启用之前，仍须核实真实 GitHub Actions Linux 打包和用户服务器接收结果，本机 Windows 静态检查不等于上线验证。
 
@@ -101,7 +101,7 @@ db.lei.cool {
 
 ### 首次种子快照（可选）
 
-本机已对四个已发布 zhCN 批次执行只读一致性事务，导出仅含游戏数据表的压缩 SQL 快照 azerothcms-published-20261225.sql.gz（约 4.8 MiB），另附 SHA256；不包含数据库账号、凭据或本地环境配置，不提交 Git。已在独立临时 MySQL 数据库迁移并恢复 629 条 SQL 语句，四产品分别为 176750、88705、24442、19470 物品，合计 309367，所有发布版本与 locale 行数一致，同 ID25 的等级差异也通过验证，临时库已删除。生产空数据库迁移完成、确认五张数据表为空后可从本机 SCP 两个文件再校验 SHA256，事务恢复快照，减少首次 Wago 下载；后续继续正常同步发布。禁止覆盖已有生产数据或在迁移前导入。
+仅支持 wowf。现有生产升级使用本页下方的审批流程，不需要旧种子快照。
 
 
 ## CNB 国内镜像发布（替代跨境大包传输）
@@ -119,7 +119,7 @@ CNB 访问令牌 [官方说明](https://docs.cnb.cool/zh/guide/access-token.html
 - 取消旧的耗时 GitHub → 服务器大包传输；部署启用变量先保持 false。镜像同步默认进行，服务器部署必须显式设置 DEPLOY_TRANSPORT=cnb（或明确选择 DEPLOY_TRANSPORT=bundle 回退），避免旧 DEPLOY_ENABLED=true 意外触发；只有 bundle 模式才生成原 CI 构建包，无需删除已验证旧产物。
 - verify 成功后，production job 等待独立 CNB 同步完成并核对准确 SHA，再通过专用 SSH 密钥发送 pull-prepare 或 pull-receive 和提交 SHA，不传输构建包。旧包模式和 CNB 命令仍由受限 SSH wrapper 严格验证；首次使用前安装新版脚本。
 - deploy/native/deploy-cnb.sh 仅 azdeploy 执行，从固定 CNB 公开仓库 HTTPS 拉取 main，要求 FETCH_HEAD 精确等于请求 SHA；独立 staging build，固定 Node/pnpm，腾讯国内 npm 注册源，使用 frozen lockfile 与正常完整性/TLS 校验，Web/Docs 依次构建以降低内存峰值，确认构建文件后移入 releases。首次 prepare 不激活；receive 复用原 deploy.sh 的原子 current 切换、健康检查、失败回滚、迁移审批。不得自动迁移或导入生产数据库。不同传输方式得到相同 SHA 的准备目录时安全复用完整已验收版本，不覆盖。
-- 首次由用户确认 DEPLOY_ENABLED=true、DEPLOY_MODE=prepare 并运行工作流，待 CNB 代码与服务器构建 SHA 已验证后，在空数据库迁移并恢复已校验四产品快照。手工上线成功后才切换 receive。若国内 npm 镜像缺少某个固定版本，失败并核实该版本同步状态，不使用不安全的依赖回退或修改锁文件来绕过。
+- 首次由用户确认 DEPLOY_ENABLED=true、DEPLOY_MODE=prepare 并运行工作流，待 CNB 代码与服务器构建 SHA 已验证后，保留 prepare，使用下方独立审批发布。若国内 npm 镜像缺少某个固定版本，失败并核实该版本同步状态，不使用不安全的依赖回退或修改锁文件来绕过。
 
 验收：本地 Shell/YAML/Docs；真实 GitHub main → CNB 完整 SHA 对比；服务器只读 git ls-remote；镜像 prepare 实际 build 成功；确保生产服务未启动。用户确认前保持自动部署关闭。
 
@@ -147,9 +147,9 @@ curl -fsS http://127.0.0.1:3001/ >/dev/null
 
 ## GitHub 审批发布（需一次性安装，默认关闭）
 
-保持 CNB 自动 prepare。管理员一次安装可信控制器和仅允许固定 systemd 服务的独立请求账号。日常在 Actions 选择 Publish approved main，核对 main 提交和六产品清单，经独立 release-approval 环境审核后，专用密钥仅提交完整 SHA。服务器复查镜像 main、预构建标记、迁移树和本机固定的 SQL 摘要。所有生产凭据留在服务器。CI 不传 SQL、脚本、环境变量或备份。
+保持 CNB 自动 prepare。管理员一次安装可信控制器和仅允许固定 systemd 服务的独立请求账号。日常在 Actions 选择 Publish approved main，核对 main 提交和 wowf 清单，经独立 release-approval 环境审核后，专用密钥仅提交完整 SHA。服务器复查镜像 main、预构建标记、迁移树和本机固定的 SQL 摘要。所有生产凭据留在服务器。CI 不传 SQL、脚本、环境变量或备份。
 
-全程独占发布锁。先备份并验证压缩与摘要。仅允许已审批的 0000–0002 原库增量到 0003 或已完成的 0003，不接受空库、历史偏差和其他迁移。MySQL DDL 分步提交，中断后检查实际结构并按备份恢复，禁止自动清库。迁移完成仍保留旧列和旧应用兼容性。新代码须能读旧批次。同步账号按产品锁定精确版本，旧版同版本但缺少新字典的批次复制为候选，重建五个字典与详情。候选仅在当前会话临时表可见，全部校验成功后事务切换六个指针。应用失败回切并复查两站，已提交数据和增量迁移独立保留。断电、提交结果不明时先核对 current 和 game_releases。
+全程独占发布锁。先备份并验证压缩与摘要。仅允许已审批的 0000–0002 或 0000–0003 基线增量到 0004，或已完成的 0004，不接受空库、历史偏差和其他迁移。MySQL DDL 分步提交，中断后检查实际结构并按备份恢复，禁止自动清库。迁移完成仍保留旧列和旧应用兼容性。新代码须能读旧批次。同步账号按产品锁定精确版本，旧版同版本但缺少新字典的批次复制为候选，重建五个字典与详情。按候选 run ID 直接补全，未发布批次不写入目录，全部校验成功后事务切换 wowf 指针。应用失败回切并复查两站，已提交数据和增量迁移独立保留。断电、提交结果不明时先核对 current 和 game_releases。
 
 ### 一次性安装（管理员审核后在 Debian 执行）
 
@@ -173,13 +173,13 @@ printf '%s  bootstrap-publisher.sh\n' "$BOOT_HASH" | sha256sum -c -
 bash "$dir/bootstrap-publisher.sh" "$REVIEWED_SHA"
 ```
 
-入口创建独立无登录构建账号 azseal，由该账号从 CNB 固定提交归档，禁用安装脚本，用冻结 lockfile 和复制模式安装同步依赖。root 不执行 npm/pnpm 生命周期脚本。封存到 /opt/azerothcms-publisher 后自动与 root 私有 review.git 中的提交逐一比对发布脚本、同步与数据库源文件和 SQL。再核对输出的文件摘要与审核提交，确认完整 SHA 才安装 systemd、sudoers 与专用账号。首次安装要求 azseal、azpublisher、azupgrade、azrequest 均未存在。备份目录、Node 与控制器路径不得由部署用户写入。服务用户只获配置目录遍历和公钥读取权限。若安装中断，先检查局部结果，勿重复创建用户。
+入口创建独立无登录构建账号 azseal，由该账号从 CNB 固定提交归档，禁用安装脚本，用冻结 lockfile 和复制模式安装同步依赖。root 不执行 npm/pnpm 生命周期脚本。封存到 /opt/azerothcms-publisher 后自动与 root 私有 review.git 中的提交逐一比对发布脚本、同步与数据库源文件和 SQL。再核对输出的文件摘要与审核提交，确认完整 SHA 才安装 systemd、sudoers 与专用账号。首次安装要求 azseal、azpublisher、azupgrade、azpurge、azrequest、azhistoryctl、azcleanupctl 均未存在。备份目录、Node 与控制器路径不得由部署用户写入。服务用户只获配置目录遍历和公钥读取权限。若安装中断，先检查局部结果，勿重复创建用户。
 
-入口自动运行封存目录的 configure-publisher.sh 创建三个锁定账号，写入独立随机口令及精确权限，按 publisher-grants.sql 授权完成后才解锁。三个目标文件和账号均不得已存在。仅在服务器终端交互输入 MySQL root 口令，失败后按保留的私有文件检查状态，禁止盲目重跑。MySQL 用户均限 127.0.0.1 和 azerothcms 库。仅授予下列权限，账户名与配置一致。不要让 CI 接触数据库凭据。
+入口自动运行封存目录的 configure-publisher.sh 创建四个锁定账号，写入独立随机口令及精确权限，按 publisher-grants.sql 授权完成后才解锁。四个目标文件和账号均不得已存在。仅在服务器终端交互输入 MySQL root 口令，失败后按保留的私有文件检查状态，禁止盲目重跑。MySQL 用户均限 127.0.0.1 和 azerothcms 库。仅授予下列权限，账户名与配置一致。不要让 CI 接触数据库凭据。
 
 - `backup.cnf` 位于 /etc/azerothcms，root:root 0600。MySQL [client] 使用本机 host、user、password，备份用户只需库内 SELECT。当前备份只覆盖 InnoDB 应用表与迁移记录，假定无触发器、存储程序和事件。备份放在 /var/backups/azerothcms，独立安排加密异地留存、空间告警和恢复演练。
-- `upgrade.env` 与 `publisher.env` 位于同目录，分别 root:azupgrade 和 root:azpublisher 0640。仅包含 DATABASE_URL 和 DATABASE_SERVER_PUBLIC_KEY_FILE，使用固定服务器公钥。升级用户需 SELECT、REFERENCES 和受限 CREATE、ALTER、INSERT，供两张新增字典表、game_item_details 和 __drizzle_migrations 使用。迁移执行器只读取封存目录的 SQL。MySQL DDL 失败产生部分结构时停止并人工恢复。
-- 发布用户需指定应用表 SELECT 和库内 CREATE TEMPORARY TABLES，game_builds、sync_runs、game_releases 的 INSERT、UPDATE，game_items 和 game_item_locales 的 INSERT，五个字典表和 game_item_details 的 INSERT、DELETE。无迁移权限。系统账号之间禁止共享组和凭据。
+- `upgrade.env` 与 `publisher.env` 位于同目录，分别 root:azupgrade 和 root:azpublisher 0640。仅包含 DATABASE_URL 和 DATABASE_SERVER_PUBLIC_KEY_FILE，使用固定服务器公钥。升级用户需 SELECT、REFERENCES 和受限 CREATE、ALTER、INSERT，供两张新增字典表、game_item_details、sync_runs、game_build_releases 和 __drizzle_migrations 使用，回填只读 game_releases。迁移执行器只读取封存目录的 SQL。MySQL DDL 失败产生部分结构时停止并人工恢复。
+- 发布用户需指定应用表 SELECT 和 game_build_releases 的 INSERT、UPDATE，game_builds、sync_runs、game_releases 的 INSERT、UPDATE，game_items 和 game_item_locales 的 INSERT，五个字典表和 game_item_details 的 INSERT、DELETE。无迁移权限。系统账号之间禁止共享组和凭据。
 
 ### 仅一次的 SSH 授权
 
@@ -212,6 +212,56 @@ chmod 0644 "$keys"
 ### 日常审批和恢复
 
 1. 在 GitHub 创建 `release-approval` 环境，限制 main，单人仓库将自己设为 Required reviewer，关闭 Prevent self-review，保留手动审批。多人仓库建议独立审批并禁止自批。该环境提供 PUBLISH_HOST、PUBLISH_PORT（默认 22）、PUBLISH_KEY、PUBLISH_KNOWN_HOSTS。仓库保留 DEPLOY_TRANSPORT=cnb、DEPLOY_ENABLED=true、DEPLOY_MODE=prepare。仅在安装、审批规则与隔离演练通过且获授权后设置仓库变量 APPROVED_PUBLISH_ENABLED=true。不要将审批密钥放入普通仓库 secrets。
-2. 更新数据时修改 `deploy/native/products.txt`，每行产品、四段精确版本、预期旧 run ID 以冒号分隔，首次发布填 0。同步只接受六个不同产品。已在目标版本且新字典和详情完整时跳过，变更版本需匹配旧指针。测试基线独立于生产清单。代码更新可沿用清单。
-3. main 推送验证和 CNB 预构建成功后，选择 **Actions → Publish approved main → Run workflow → main**，审核提交和产品清单，批准 release-approval。无 SCP、无逐版 root 命令。服务器独立从 CNB 拉取 main，读取该 SHA 的产品清单，核对准备标记和固定迁移树。新迁移和同步协议变化必须另行审核、更新服务器可信工具。当前只允许 v0.7、v0.9 或相同目标迁移树作为起点。
-4. 同步工具持锁准备六产品并等待控制器确认。激活前复核 CNB main 与原指针，两站本地和公网健康通过后才发 COMMIT。事务内和提交后核对六产品精确版本、详情数量、绑定与伤害字段，正式和无限的直接伤害数组必须为空，另四版保留五对数值。数据校验失败不切换应用。切换后、提交前失败会尝试恢复原应用，未确认不会发布数据。提交后异常仅回切代码，需核对旧 run ID 再单独恢复指针。GitHub 最终公网复查失败或 SSH 中断不代表服务器停止，先看 `journalctl -u azerothcms-publish@完整SHA.service`、current、game_releases、迁移历史和两站，再决定是否重试。不要自动整库覆盖。
+2. 更新数据时修改 `deploy/native/products.txt`，每行产品、四段精确版本、预期旧 run ID 以冒号分隔，首次发布填 0。同步只接受唯一的 wowf 产品。已在目标版本且新字典和详情完整时跳过，变更版本需匹配旧指针。测试基线独立于生产清单。代码更新可沿用清单。
+3. main 推送验证和 CNB 预构建成功后，选择 **Actions → Publish approved main → Run workflow → main**，审核提交和产品清单，批准 release-approval。无 SCP、无逐版 root 命令。服务器独立从 CNB 拉取 main，读取该 SHA 的产品清单，核对准备标记和固定迁移树。新迁移和同步协议变化必须另行审核、更新服务器可信工具。当前只允许 v0.7、v0.9、v0.10 或相同目标迁移树作为起点。
+4. 同步工具持锁准备 wowf 并等待控制器确认。激活前复核 CNB main 与原指针，两站本地和公网健康通过后才发 COMMIT。事务内和提交后核对 wowf 精确版本、详情数量、绑定与伤害字段，wowf 无直接伤害数组，所有范围字段必须保持 NULL。数据校验失败不切换应用。切换后、提交前失败会尝试恢复原应用，未确认不会发布数据。提交后异常仅回切代码，需核对旧 run ID 再单独恢复指针。GitHub 最终公网复查失败或 SSH 中断不代表服务器停止，先看 `journalctl -u azerothcms-publish@完整SHA.service`、current、game_releases、迁移历史和两站，再决定是否重试。不要自动整库覆盖。
+
+### v0.11 历史目录发布
+
+升级前备份，依次检查 0003、0004 的 SQL 摘要和迁移记录。0004 只回填 wowf 当前已发布且 ready 的批次，四列外键绑定产品、语言、Build 和批次。普通 ready 候选不进入目录。控制器核验当前和候选快照的基础行、语言、五个字典与详情，发布时在同一事务更新当前指针和目标 Build 目录。旧 Build 目录与原批次保留，未变化的产品也复核映射。校验失败回滚本次指针和目录变更，DDL 及先前迁移回填独立保留。历史批量下载需单独批准，本步骤不启动历史任务。
+
+### 审批后的历史小批同步
+
+安装时仅放置服务和计时器，保持禁用。首次 v0.11 发布成功后还须单独批准启用历史同步，需在批准前核对备份、容量和产品清单。只有 wowf 事务、两站健康和独立历史审批均通过后才启用计时器。每次只处理一个 wowf 精确 Build，完成后五分钟再检查。后台工作以 azpublisher 运行封存工具的 history import，和发布共用非阻塞文件锁。数据库目录和临时目录预检至少 12 GiB，CLI 保留 10 GiB。容量未知或不足时暂停一小时，复查通过才继续。429 全局退避至少 15 分钟并尊重更长 Retry-After。普通失败和等待重试交给同步工具的持久化记录，下一次优先选择未尝试的 Build。未知错误返回失败并延迟重试。完整快照不去重，实际可下载数受来源及磁盘限制。
+
+### 单独审批清理旧产品
+
+常规迁移、发布与历史同步均不清理旧产品。先确认 wowf 1.60.1.71619、当前与历史目录、两个站点及兼容性，结束旧版回退观察后再批准独立清理。清理前另做私有备份并核对，使用独立账号执行受审查的清理工具，CI 不传 SQL。完成后旧站若依赖已删除产品，不允许直接切回，应先在隔离实例验证恢复。不要清除旧备份或在低磁盘下运行 OPTIMIZE。
+
+### 独立维护入口（默认关闭）
+
+首次安装使用本次 v0.11 审核 SHA，不能复用 v0.10 的封存工具。若旧工具已实际安装，应先评估差异和备份旧配置，禁止覆盖已有凭据或原地重跑 bootstrap。发布完成只记录本机已验证的 SHA，不启动历史同步或删除数据。当前清单为 `wowf:1.60.1.71619:12`。维护入口额外要求当前目录、发布成功记录、当次申请和 GitHub main 为同一 SHA，且该固定 Build 是已发布的 wowf 当前与历史目录共同指向的完整批次。
+
+一次性准备两个不同的 SSH 密钥对，按上文相同方式在个人受信终端生成，文件名分别用 azerothcms-history 和 azerothcms-cleanup。只把公钥交给服务器管理员。为 GitHub 的 wowf-history 与 wowf-cleanup 分别设置独立环境审批、main 限制和各自的 OPS_HOST、OPS_PORT、OPS_KNOWN_HOSTS、OPS_KEY。不要复用发布密钥。获用户授权后才设置仓库变量 WOWF_MAINTENANCE_ENABLED=true。单人仓库可自己审批，需关闭 Prevent self-review。
+
+在服务器 root 终端分别粘贴两个公钥，核对指纹和用途，禁止覆盖已存在的授权文件。
+
+```bash
+set -euo pipefail
+umask 022
+for account in azhistoryctl azcleanupctl; do
+  file="/var/lib/$account/.ssh/authorized_keys"
+  [[ ! -e $file && ! -L $file ]]
+  read -rp "$account PUBLIC key: " line
+  [[ $line =~ ^ssh-ed25519[[:space:]]([A-Za-z0-9+/=]+)([[:space:]].*)?$ ]]
+  pub="ssh-ed25519 ${BASH_REMATCH[1]}"
+  fp=$(printf '%s\n' "$pub" | ssh-keygen -lf - | awk '{print $2}')
+  [[ $fp == SHA256:* && $fp != "${last_fp:-}" ]]
+  read -rp "Confirm $account fingerprint $fp: " confirmation
+  [[ $fp == "$confirmation" ]]
+  ( set -C; printf 'restrict,command="/usr/local/libexec/azerothcms-maintenance" %s\n' "$pub" > "$file" )
+  last_fp=$fp
+done
+```
+
+在 Actions → Verify and deploy → Run workflow 选择 main。默认 verify 不执行维护。以下每次请求都需分别审批，确认文本中的 SHA 替换为完整的 40 位小写提交。
+
+| operation | confirmation | 执行内容 |
+| --- | --- | --- |
+| history | `ENABLE-WOWF-HISTORY SHA` | 仅首次独立批准后启动后台计时器 |
+| preview | `PREVIEW SHA` | 只读盘点旧数据，报告留在系统日志 |
+| cleanup | `DELETE-NON-WOWF SHA` | 需要同 SHA 预览、独立删除审批、新备份及健康复核 |
+
+清理前在服务器查阅 `journalctl -u azerothcms-maintenance@preview-SHA.service`，完成隔离恢复演练并确认旧版回退窗口已结束。azpurge 仅对 12 张业务表有 SELECT、DELETE，不能修改迁移表或发布新批次。purge.env 为 root:azpurge 0640。备份以 pre-cleanup 开头。清理按外键顺序执行，删除数量或 wowf 指纹不一致时回滚。任务失败、SSH 中断或锁冲突后先查终端状态与备份，不自动重复删除。
+
+历史任务只使用 history import --product wowf --limit 1 --min-free-gib 10。当前观察到的 23 个 Build 是元数据数量，不保证全部可下载。管理员可查 `journalctl -u azerothcms-history.service`、`/var/lib/azerothcms-history/latest.json` 和同目录的各精确版本 JSON。记录行数、传输字节、耗时、前后磁盘可用量及 InnoDB 数据与索引分配估值和增量。日志仅保留白名单字段，不转发 CLI 原始输出。全部完成后隔六小时复查。暂停后续调度可执行 `systemctl disable --now azerothcms-history.timer`，已运行的一批继续至安全结束。再次启动需重新审批 history。

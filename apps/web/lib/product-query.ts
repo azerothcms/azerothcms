@@ -1,3 +1,4 @@
+import { isFullBuild } from "./build-query.ts"
 import {
   DEFAULT_PRODUCT,
   isProduct,
@@ -5,12 +6,7 @@ import {
 } from "@workspace/database/products"
 
 export const PRODUCT_SLUGS = {
-  wow: "retail",
-  wow_classic: "classic",
-  wow_classic_era: "era",
   wowf: "forever",
-  wow_classic_titan: "titan",
-  wow_anniversary: "anniversary",
 } as const satisfies Record<Product, string>
 
 export type ProductRoutePath = "/" | "/items" | `/items/${string}`
@@ -53,8 +49,37 @@ export function parseCanonicalProductQuery(
   return { valid: false as const }
 }
 
-export function productPath(path: ProductRoutePath, product: Product) {
-  return "/" + productSlug(product) + (path === "/" ? "" : path)
+export function buildFromPath(pathname: string) {
+  const segment = pathname.split("/")[2]
+  return isFullBuild(segment) ? segment : undefined
+}
+
+export function productPath(
+  path: ProductRoutePath,
+  product: Product,
+  build?: string
+) {
+  return (
+    "/" +
+    productSlug(product) +
+    (build ? "/" + encodeURIComponent(build) : "") +
+    (path === "/" ? "" : path)
+  )
+}
+
+export function buildDirectoryHref(
+  product: Product,
+  path: "/" | "/items",
+  q?: string,
+  page = 1
+) {
+  const params = new URLSearchParams()
+  if (path === "/items") params.set("target", "items")
+  if (q) params.set("q", q)
+  if (page !== 1) params.set("page", String(page))
+  return (
+    productPath("/", product) + "/builds" + (params.size ? "?" + params : "")
+  )
 }
 
 export function detailPath(id: string | number): `/items/${string}` {
@@ -64,23 +89,30 @@ export function detailPath(id: string | number): `/items/${string}` {
 export function canonicalProductHref(
   path: ProductRoutePath,
   product: Product,
-  values: PageSearchParams
+  values: PageSearchParams,
+  build?: string
 ) {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(values)) {
-    if (key === "product" || value === undefined) continue
+    if (
+      key === "product" ||
+      (key === "build" && build !== undefined) ||
+      value === undefined
+    )
+      continue
     for (const part of Array.isArray(value) ? value : [value])
       params.append(key, part)
   }
   const search = params.toString()
-  const target = productPath(path, product)
+  const target = productPath(path, product, build)
   return search ? target + "?" + search : target
 }
 
 export function productHref(
   path: "/" | "/items",
   product: Product,
-  query?: string
+  query?: string,
+  build?: string
 ) {
-  return canonicalProductHref(path, product, { q: query || undefined })
+  return canonicalProductHref(path, product, { q: query || undefined }, build)
 }

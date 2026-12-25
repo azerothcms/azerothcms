@@ -15,10 +15,10 @@ const fontVariables = {
 
 export const metadata: Metadata = {
   title: {
-    default: "AzerothCMS · 魔兽世界数据库",
+    default: "AzerothCMS · 魔兽世界无限服数据库",
     template: "%s | AzerothCMS",
   },
-  description: "查询魔兽世界物品与版本数据。",
+  description: "查询魔兽世界无限服物品与历史 Build 数据。",
 }
 
 export default function RootLayout({

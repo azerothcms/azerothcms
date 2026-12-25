@@ -1,0 +1,1053 @@
+{
+  "version": "5",
+  "dialect": "mysql",
+  "id": "35a9e8a3-b219-4bb5-a894-e58e54a11f77",
+  "prevId": "88ae8236-6f8b-4536-93df-73c07f79c73b",
+  "tables": {
+    "game_build_releases": {
+      "name": "game_build_releases",
+      "columns": {
+        "product": {
+          "name": "product",
+          "type": "varchar(32)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "locale": {
+          "name": "locale",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "build_id": {
+          "name": "build_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "build_release_run": {
+          "name": "build_release_run",
+          "tableFrom": "game_build_releases",
+          "tableTo": "sync_runs",
+          "columnsFrom": [
+            "run_id",
+            "locale",
+            "product",
+            "build_id"
+          ],
+          "columnsTo": [
+            "id",
+            "locale",
+            "product",
+            "build_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "game_build_releases_product_locale_build_id_pk": {
+          "name": "game_build_releases_product_locale_build_id_pk",
+          "columns": [
+            "product",
+            "locale",
+            "build_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "game_builds": {
+      "name": "game_builds",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "product": {
+          "name": "product",
+          "type": "varchar(32)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "version": {
+          "name": "version",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "game_builds_id": {
+          "name": "game_builds_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "build_version": {
+          "name": "build_version",
+          "columns": [
+            "product",
+            "version"
+          ]
+        },
+        "build_product": {
+          "name": "build_product",
+          "columns": [
+            "id",
+            "product"
+          ]
+        }
+      },
+      "checkConstraint": {}
+    },
+    "game_item_bind_types": {
+      "name": "game_item_bind_types",
+      "columns": {
+        "run_id": {
+          "name": "run_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "locale": {
+          "name": "locale",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "bonding": {
+          "name": "bonding",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bind_type_run_locale": {
+          "name": "bind_type_run_locale",
+          "tableFrom": "game_item_bind_types",
+          "tableTo": "sync_runs",
+          "columnsFrom": [
+            "run_id",
+            "locale"
+          ],
+          "columnsTo": [
+            "id",
+            "locale"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "game_item_bind_types_run_id_locale_bonding_pk": {
+          "name": "game_item_bind_types_run_id_locale_bonding_pk",
+          "columns": [
+            "run_id",
+            "locale",
+            "bonding"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "game_item_classes": {
+      "name": "game_item_classes",
+      "columns": {
+        "run_id": {
+          "name": "run_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "locale": {
+          "name": "locale",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "class_id": {
+          "name": "class_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "class_run_locale": {
+          "name": "class_run_locale",
+          "tableFrom": "game_item_classes",
+          "tableTo": "sync_runs",
+          "columnsFrom": [
+            "run_id",
+            "locale"
+          ],
+          "columnsTo": [
+            "id",
+            "locale"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "game_item_classes_run_id_locale_class_id_pk": {
+          "name": "game_item_classes_run_id_locale_class_id_pk",
+          "columns": [
+            "run_id",
+            "locale",
+            "class_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "game_item_details": {
+      "name": "game_item_details",
+      "columns": {
+        "run_id": {
+          "name": "run_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "locale": {
+          "name": "locale",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "required_level": {
+          "name": "required_level",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "stackable": {
+          "name": "stackable",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "max_count": {
+          "name": "max_count",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "buy_price": {
+          "name": "buy_price",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "sell_price": {
+          "name": "sell_price",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "vendor_stack_count": {
+          "name": "vendor_stack_count",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "max_durability": {
+          "name": "max_durability",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "item_delay": {
+          "name": "item_delay",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "bonding": {
+          "name": "bonding",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "damage_type": {
+          "name": "damage_type",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "min_damage_0": {
+          "name": "min_damage_0",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "max_damage_0": {
+          "name": "max_damage_0",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "min_damage_1": {
+          "name": "min_damage_1",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "max_damage_1": {
+          "name": "max_damage_1",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "min_damage_2": {
+          "name": "min_damage_2",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "max_damage_2": {
+          "name": "max_damage_2",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "min_damage_3": {
+          "name": "min_damage_3",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "max_damage_3": {
+          "name": "max_damage_3",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "min_damage_4": {
+          "name": "min_damage_4",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "max_damage_4": {
+          "name": "max_damage_4",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "detail_item": {
+          "name": "detail_item",
+          "tableFrom": "game_item_details",
+          "tableTo": "game_items",
+          "columnsFrom": [
+            "run_id",
+            "item_id"
+          ],
+          "columnsTo": [
+            "run_id",
+            "item_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "detail_run_locale": {
+          "name": "detail_run_locale",
+          "tableFrom": "game_item_details",
+          "tableTo": "sync_runs",
+          "columnsFrom": [
+            "run_id",
+            "locale"
+          ],
+          "columnsTo": [
+            "id",
+            "locale"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "game_item_details_run_id_locale_item_id_pk": {
+          "name": "game_item_details_run_id_locale_item_id_pk",
+          "columns": [
+            "run_id",
+            "locale",
+            "item_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "game_item_inventory_types": {
+      "name": "game_item_inventory_types",
+      "columns": {
+        "run_id": {
+          "name": "run_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "locale": {
+          "name": "locale",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "inventory_type": {
+          "name": "inventory_type",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "inventory_type_run_locale": {
+          "name": "inventory_type_run_locale",
+          "tableFrom": "game_item_inventory_types",
+          "tableTo": "sync_runs",
+          "columnsFrom": [
+            "run_id",
+            "locale"
+          ],
+          "columnsTo": [
+            "id",
+            "locale"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "game_item_inventory_types_run_id_locale_inventory_type_pk": {
+          "name": "game_item_inventory_types_run_id_locale_inventory_type_pk",
+          "columns": [
+            "run_id",
+            "locale",
+            "inventory_type"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "game_item_locales": {
+      "name": "game_item_locales",
+      "columns": {
+        "run_id": {
+          "name": "run_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "locale": {
+          "name": "locale",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "item_name": {
+          "name": "item_name",
+          "columns": [
+            "run_id",
+            "locale",
+            "name",
+            "item_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "text_item": {
+          "name": "text_item",
+          "tableFrom": "game_item_locales",
+          "tableTo": "game_items",
+          "columnsFrom": [
+            "run_id",
+            "item_id"
+          ],
+          "columnsTo": [
+            "run_id",
+            "item_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "text_locale": {
+          "name": "text_locale",
+          "tableFrom": "game_item_locales",
+          "tableTo": "sync_runs",
+          "columnsFrom": [
+            "run_id",
+            "locale"
+          ],
+          "columnsTo": [
+            "id",
+            "locale"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "game_item_locales_run_id_locale_item_id_pk": {
+          "name": "game_item_locales_run_id_locale_item_id_pk",
+          "columns": [
+            "run_id",
+            "locale",
+            "item_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "game_item_qualities": {
+      "name": "game_item_qualities",
+      "columns": {
+        "run_id": {
+          "name": "run_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "locale": {
+          "name": "locale",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "quality_id": {
+          "name": "quality_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "quality_run_locale": {
+          "name": "quality_run_locale",
+          "tableFrom": "game_item_qualities",
+          "tableTo": "sync_runs",
+          "columnsFrom": [
+            "run_id",
+            "locale"
+          ],
+          "columnsTo": [
+            "id",
+            "locale"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "game_item_qualities_run_id_locale_quality_id_pk": {
+          "name": "game_item_qualities_run_id_locale_quality_id_pk",
+          "columns": [
+            "run_id",
+            "locale",
+            "quality_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "game_item_subclasses": {
+      "name": "game_item_subclasses",
+      "columns": {
+        "run_id": {
+          "name": "run_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "locale": {
+          "name": "locale",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "class_id": {
+          "name": "class_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "subclass_id": {
+          "name": "subclass_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "subclass_run_locale": {
+          "name": "subclass_run_locale",
+          "tableFrom": "game_item_subclasses",
+          "tableTo": "sync_runs",
+          "columnsFrom": [
+            "run_id",
+            "locale"
+          ],
+          "columnsTo": [
+            "id",
+            "locale"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "game_item_subclasses_run_id_locale_class_id_subclass_id_pk": {
+          "name": "game_item_subclasses_run_id_locale_class_id_subclass_id_pk",
+          "columns": [
+            "run_id",
+            "locale",
+            "class_id",
+            "subclass_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "game_items": {
+      "name": "game_items",
+      "columns": {
+        "run_id": {
+          "name": "run_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "class_id": {
+          "name": "class_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "subclass_id": {
+          "name": "subclass_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "icon_file_data_id": {
+          "name": "icon_file_data_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "quality_id": {
+          "name": "quality_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "base_item_level": {
+          "name": "base_item_level",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "inventory_type": {
+          "name": "inventory_type",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "game_items_run_id_sync_runs_id_fk": {
+          "name": "game_items_run_id_sync_runs_id_fk",
+          "tableFrom": "game_items",
+          "tableTo": "sync_runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "game_items_run_id_item_id_pk": {
+          "name": "game_items_run_id_item_id_pk",
+          "columns": [
+            "run_id",
+            "item_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "game_releases": {
+      "name": "game_releases",
+      "columns": {
+        "product": {
+          "name": "product",
+          "type": "varchar(32)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "locale": {
+          "name": "locale",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "release_run": {
+          "name": "release_run",
+          "tableFrom": "game_releases",
+          "tableTo": "sync_runs",
+          "columnsFrom": [
+            "run_id",
+            "locale",
+            "product"
+          ],
+          "columnsTo": [
+            "id",
+            "locale",
+            "product"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "game_releases_product_locale_pk": {
+          "name": "game_releases_product_locale_pk",
+          "columns": [
+            "product",
+            "locale"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "sync_runs": {
+      "name": "sync_runs",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "build_id": {
+          "name": "build_id",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "product": {
+          "name": "product",
+          "type": "varchar(32)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "locale": {
+          "name": "locale",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "enum('loading','validating','ready','failed')",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'loading'"
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(now())"
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "item_rows": {
+          "name": "item_rows",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "sparse_rows": {
+          "name": "sparse_rows",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "matched_rows": {
+          "name": "matched_rows",
+          "type": "int unsigned",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "error": {
+          "name": "error",
+          "type": "varchar(512)",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "run_build": {
+          "name": "run_build",
+          "tableFrom": "sync_runs",
+          "tableTo": "game_builds",
+          "columnsFrom": [
+            "build_id",
+            "product"
+          ],
+          "columnsTo": [
+            "id",
+            "product"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "sync_runs_id": {
+          "name": "sync_runs_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "run_identity": {
+          "name": "run_identity",
+          "columns": [
+            "id",
+            "locale",
+            "product"
+          ]
+        },
+        "run_locale": {
+          "name": "run_locale",
+          "columns": [
+            "id",
+            "locale"
+          ]
+        },
+        "run_build_identity": {
+          "name": "run_build_identity",
+          "columns": [
+            "id",
+            "locale",
+            "product",
+            "build_id"
+          ]
+        }
+      },
+      "checkConstraint": {}
+    }
+  },
+  "views": {},
+  "_meta": {
+    "schemas": {},
+    "tables": {},
+    "columns": {}
+  },
+  "internal": {
+    "tables": {},
+    "indexes": {}
+  }
+}

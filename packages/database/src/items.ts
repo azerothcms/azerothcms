@@ -1,6 +1,8 @@
 import { and, asc, eq, sql } from "drizzle-orm"
 import type { MySql2Database } from "drizzle-orm/mysql2"
+import { DEFAULT_PRODUCT, isProduct } from "./products.ts"
 import {
+  buildReleases,
   builds,
   itemBindTypes,
   itemClasses,
@@ -150,6 +152,7 @@ export async function findPublishedItem(
   locale: string,
   id: number
 ) {
+  if (!isProduct(product)) return undefined
   const labels = labelConditions(locale)
   const [row] = await db
     .select({
@@ -192,7 +195,7 @@ export async function findPublishedItem(
     )
     .where(
       and(
-        eq(releases.product, product),
+        sql`BINARY ${releases.product} = BINARY ${product}`,
         eq(releases.locale, locale),
         eq(runs.status, "ready"),
         eq(items.itemId, id)
@@ -208,6 +211,7 @@ export async function findPublishedRelease(
   product: string,
   locale: string
 ) {
+  if (!isProduct(product)) return undefined
   const [row] = await db
     .select({
       version: builds.version,
@@ -222,7 +226,7 @@ export async function findPublishedRelease(
     .innerJoin(builds, eq(builds.id, runs.buildId))
     .where(
       and(
-        eq(releases.product, product),
+        sql`BINARY ${releases.product} = BINARY ${product}`,
         eq(releases.locale, locale),
         eq(runs.status, "ready")
       )
@@ -248,8 +252,68 @@ export async function listPublishedReleases(
     .from(releases)
     .innerJoin(runs, eq(runs.id, releases.runId))
     .innerJoin(builds, eq(builds.id, runs.buildId))
-    .where(and(eq(releases.locale, locale), eq(runs.status, "ready")))
+    .where(
+      and(
+        sql`BINARY ${releases.product} = BINARY ${DEFAULT_PRODUCT}`,
+        eq(releases.locale, locale),
+        eq(runs.status, "ready")
+      )
+    )
     .orderBy(asc(releases.product))
+}
+
+const publishedBuildFields = {
+  version: builds.version,
+  runId: runs.id,
+  product: buildReleases.product,
+  locale: buildReleases.locale,
+  matchedRows: runs.matchedRows,
+  itemRows: runs.itemRows,
+}
+
+function publishedBuildsQuery(
+  db: MySql2Database,
+  product: string,
+  locale: string,
+  version?: string
+) {
+  return db
+    .select(publishedBuildFields)
+    .from(buildReleases)
+    .innerJoin(runs, eq(runs.id, buildReleases.runId))
+    .innerJoin(builds, eq(builds.id, buildReleases.buildId))
+    .where(
+      and(
+        sql`BINARY ${buildReleases.product} = BINARY ${product}`,
+        eq(buildReleases.locale, locale),
+        eq(runs.status, "ready"),
+        version === undefined
+          ? undefined
+          : sql`BINARY ${builds.version} = BINARY ${version}`
+      )
+    )
+}
+
+export async function listPublishedBuilds(
+  db: MySql2Database,
+  product: string,
+  locale: string
+) {
+  if (!isProduct(product)) return []
+  return publishedBuildsQuery(db, product, locale).orderBy(asc(builds.version))
+}
+
+export async function findPublishedBuild(
+  db: MySql2Database,
+  product: string,
+  locale: string,
+  version: string
+) {
+  if (!isProduct(product)) return undefined
+  const [row] = await publishedBuildsQuery(db, product, locale, version).limit(
+    1
+  )
+  return row
 }
 
 export type ItemListOptions = {

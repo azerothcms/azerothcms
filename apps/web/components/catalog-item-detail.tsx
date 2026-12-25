@@ -24,13 +24,14 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@workspace/ui/components/empty"
+import { BuildNavigation } from "@/components/build-navigation"
 import { ItemIcon } from "@/components/item-icon"
 import {
   ItemExtendedDetails,
   ItemTradeDetails,
 } from "@/components/item-extended-details"
 import { VersionChangedAlert } from "@/components/item-list-navigation"
-import { getItem, getReleases } from "@/lib/game-data"
+import { getItem, getCatalog } from "@/lib/game-data"
 import { itemListHref, parseItemId, parseItemList } from "@/lib/item-query"
 import {
   labelValue,
@@ -41,17 +42,19 @@ import type { PageSearchParams } from "@/lib/product-query"
 
 export async function CatalogItemDetail({
   product,
+  build,
   rawId,
   params,
 }: {
   product: Product
+  build?: string
   rawId: string
   params: PageSearchParams
 }) {
   const id = parseItemId(rawId)
-  const input = parseItemList({ ...params, product })
-  const catalog = await getReleases()
-  const release = catalog.releases.find((row) => row.product === product)
+  const input = parseItemList({ ...params, product, build })
+  const catalog = await getCatalog(product, build)
+  const release = catalog.release
   const stale =
     input.valid &&
     release &&
@@ -67,7 +70,7 @@ export async function CatalogItemDetail({
         ...input,
         runId: input.runId ?? (release ? String(release.runId) : undefined),
       })
-    : itemListHref({ product })
+    : itemListHref({ product, build })
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
@@ -81,6 +84,12 @@ export async function CatalogItemDetail({
           返回物品列表
         </Link>
       </div>
+      <BuildNavigation
+        product={product}
+        path="/items"
+        query={input.valid ? input.query : undefined}
+        build={build}
+      />
       {!input.valid || id === undefined ? (
         <Alert variant="destructive">
           <CircleAlert />
@@ -102,7 +111,9 @@ export async function CatalogItemDetail({
           <CircleAlert />
           <AlertTitle>
             {!release && catalog.status === "ready"
-              ? "暂无已发布的物品数据"
+              ? build
+                ? "该 Build 尚未正式发布"
+                : "暂无已发布的物品数据"
               : "数据暂时不可用"}
           </AlertTitle>
           <AlertDescription>

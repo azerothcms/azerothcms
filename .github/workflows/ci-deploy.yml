@@ -6,12 +6,23 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [verify, history, preview, cleanup]
+        default: verify
+        required: true
+      confirmation:
+        type: string
+        description: "For maintenance, enter the approved phrase and full main SHA"
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   verify:
+    if: github.event_name != 'workflow_dispatch' || inputs.operation == 'verify'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -37,6 +48,7 @@ jobs:
           CREATE USER 'azci'@'127.0.0.1' IDENTIFIED BY 'azci_test_only';
           GRANT ALL PRIVILEGES ON azerothcms_ci.* TO 'azci'@'127.0.0.1';
           CREATE DATABASE azerothcms_publish_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+          CREATE DATABASE azerothcms_publish_test_v10 CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
           SQL
           sudo install -m 0644 /var/lib/mysql/public_key.pem "$RUNNER_TEMP/mysql-public.pem"
           openssl pkey -pubin -in "$RUNNER_TEMP/mysql-public.pem" -noout
@@ -47,15 +59,20 @@ jobs:
           DATABASE_URL: mysql://root:root@127.0.0.1:3306/azerothcms_publish_test
         run: |
           node --test deploy/native/promote.test.mjs
+          DATABASE_URL="${DATABASE_URL}_v10" node --test deploy/native/promote.test.mjs
           bash -n deploy/native/promote.sh
           bash -n deploy/native/ssh-prepare.sh
           bash -n deploy/native/ssh-publish.sh
           bash -n deploy/native/install-publisher.sh
+          bash -n deploy/native/maintenance.sh
+          bash -n deploy/native/ssh-maintenance.sh
+          if SSH_ORIGINAL_COMMAND="cleanup $GITHUB_SHA extra" bash deploy/native/ssh-maintenance.sh; then exit 1; fi
+          if bash deploy/native/maintenance.sh "unapproved-$GITHUB_SHA"; then exit 1; fi
           bash -n deploy/native/configure-publisher.sh
           bash -n deploy/native/bootstrap-publisher.sh
-          node --test deploy/native/restrict-key.test.mjs
+          node --test deploy/native/restrict-key.test.mjs deploy/native/history-worker.test.mjs
           sudo visudo -cf deploy/native/publisher.sudoers
-          test "$(git rev-parse HEAD:packages/database/migrations)" = dcf2aba68afc31d48dcacf76643ce97dea42cd90
+          test "$(git rev-parse HEAD:packages/database/migrations)" = 077bbf7037fc340938f267aa0e9700c5f54161b2
           if SSH_ORIGINAL_COMMAND="publish $GITHUB_SHA extra" bash deploy/native/ssh-publish.sh; then exit 1; fi
           if bash deploy/native/promote.sh bad; then exit 1; fi
           if SSH_ORIGINAL_COMMAND="pull-receive $GITHUB_SHA" bash deploy/native/ssh-prepare.sh; then exit 1; fi
@@ -186,3 +203,50 @@ jobs:
       - name: Verify public HTTPS health
         if: vars.DEPLOY_MODE == 'receive'
         run: curl --fail --silent --show-error --retry 3 --max-time 15 https://db.lei.cool/api/health
+
+  approved_maintenance:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation != 'verify' && vars.WOWF_MAINTENANCE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    environment: ${{ inputs.operation == 'history' && 'wowf-history' || 'wowf-cleanup' }}
+    concurrency:
+      group: azerothcms-production
+      cancel-in-progress: false
+    steps:
+      - name: Require explicit approval of exact main and operation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTION: ${{ inputs.operation }}
+          CONFIRM: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          case "$ACTION" in
+            history) test "$CONFIRM" = "ENABLE-WOWF-HISTORY $GITHUB_SHA" ;;
+            preview) test "$CONFIRM" = "PREVIEW $GITHUB_SHA" ;;
+            cleanup) test "$CONFIRM" = "DELETE-NON-WOWF $GITHUB_SHA" ;;
+            *) exit 64 ;;
+          esac
+      - name: Call the restricted maintenance entry point
+        env:
+          ACTION: ${{ inputs.operation }}
+          HOST: ${{ secrets.OPS_HOST }}
+          PORT: ${{ secrets.OPS_PORT || '22' }}
+          KEY: ${{ secrets.OPS_KEY }}
+          KNOWN: ${{ secrets.OPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $PORT =~ ^[0-9]{1,5}$ && $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
+          account=azcleanupctl
+          if [[ $ACTION == history ]]; then account=azhistoryctl; fi
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf -- "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KNOWN" > "$d/hosts"
+          if ! ssh -T -n -i "$d/key" -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/hosts" \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$account@$HOST" "$ACTION $GITHUB_SHA" >/dev/null 2>&1; then
+            echo "Maintenance not confirmed. Inspect the server journal before retrying."
+            exit 1
+          fi

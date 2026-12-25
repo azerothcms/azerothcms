@@ -26,6 +26,14 @@ export function versionOf(value: unknown) {
   return value
 }
 
+export class WagoRateLimit extends Error {
+  readonly retryAfterSeconds: number
+  constructor(retryAfterSeconds: number) {
+    super("Wago HTTP 429; retry after " + retryAfterSeconds + " seconds")
+    this.retryAfterSeconds = retryAfterSeconds
+  }
+}
+
 async function request<T>(
   path: string,
   consume: (response: Response) => Promise<T>
@@ -54,6 +62,10 @@ async function request<T>(
           continue
         }
       }
+      if (response.status === 429)
+        throw new WagoRateLimit(
+          Math.max(900, Number.isFinite(delay) ? Math.ceil(delay / 1000) : 900)
+        )
       throw new Error(`Wago HTTP ${response.status}: ${path}`)
     } catch (error) {
       if (
@@ -68,6 +80,34 @@ async function request<T>(
       await wait(delay)
     }
   }
+}
+
+export async function listBuilds(product: Product = DEFAULT_PRODUCT) {
+  if (!isProduct(product)) throw new Error("Invalid Wago product")
+  return request("/api/builds", async (response) => {
+    const records = (await response.json())?.[product]
+    if (!Array.isArray(records) || !records.length)
+      throw new Error("Missing Wago product builds")
+    const versions = new Map<string, { version: string; isBgdl: boolean }>()
+    for (const row of records) {
+      if (row?.product !== product || typeof row.is_bgdl !== "boolean")
+        throw new Error("Invalid Wago build metadata")
+      const version = versionOf(row.version)
+      const prior = versions.get(version)
+      if (prior && prior.isBgdl !== row.is_bgdl)
+        throw new Error("Conflicting Wago build metadata")
+      versions.set(version, { version, isBgdl: row.is_bgdl })
+    }
+    return [...versions.values()].sort((a, b) => {
+      const left = a.version.split(".").map(BigInt),
+        right = b.version.split(".").map(BigInt)
+      for (let i = 0; i < 4; i++) {
+        if (left[i]! < right[i]!) return 1
+        if (left[i]! > right[i]!) return -1
+      }
+      return 0
+    })
+  })
 }
 
 export async function latest(product: Product = DEFAULT_PRODUCT) {

@@ -1,1 +1,4 @@
 azrequest ALL=(root) NOPASSWD: /usr/bin/systemctl ^start azerothcms-publish@[0-9a-f]+[.]service$
+azhistoryctl ALL=(root) NOPASSWD: /usr/bin/systemctl ^start azerothcms-maintenance@history-[0-9a-f]+[.]service$
+azcleanupctl ALL=(root) NOPASSWD: /usr/bin/systemctl ^start azerothcms-maintenance@preview-[0-9a-f]+[.]service$
+azcleanupctl ALL=(root) NOPASSWD: /usr/bin/systemctl ^start azerothcms-maintenance@cleanup-[0-9a-f]+[.]service$

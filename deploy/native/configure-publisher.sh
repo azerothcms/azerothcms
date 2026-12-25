@@ -13,18 +13,19 @@ cd "$etc"
 [[ $(pwd -P) == "$etc" && $(stat -c %u .) == 0 && -z $(find . -maxdepth 0 -perm /022 -print) ]]
 exec 8<promotion.lock
 flock -n 8
-for file in backup.cnf upgrade.env publisher.env; do
+for file in backup.cnf upgrade.env publisher.env purge.env; do
   [[ ! -e $file && ! -L $file ]] || { echo "Refusing to overwrite $file" >&2; exit 1; }
 done
 [[ -f mysql-public.pem && ! -L mysql-public.pem && $(stat -c %u mysql-public.pem) == 0 ]]
 openssl pkey -pubin -in mysql-public.pem -noout
-for account in azupgrade azpublisher; do
+for account in azupgrade azpublisher azpurge; do
   runuser -u "$account" -- test -r "$etc/mysql-public.pem"
 done
 runuser -u azdeploy -- test -r "$etc/promotion.lock"
 [[ -s $base/publisher-grants.sql ]]
 backup=Aa9_$(openssl rand -hex 32)
 upgrade=Aa9_$(openssl rand -hex 32)
+purge=Aa9_$(openssl rand -hex 32)
 publisher=Aa9_$(openssl rand -hex 32)
 set -C
 printf '[client]\nuser=azbackup\npassword=%s\nhost=127.0.0.1\nport=3306\nprotocol=tcp\n' "$backup" > backup.cnf
@@ -35,11 +36,12 @@ write_env() {
 }
 write_env azupgrade "$upgrade" upgrade.env
 write_env azpublisher "$publisher" publisher.env
+write_env azpurge "$purge" purge.env
 set +C
 echo "Enter local MySQL root password at the terminal. Generated files are retained on failure."
 {
-  printf "CREATE USER 'azbackup'@'127.0.0.1' IDENTIFIED BY '%s', 'azupgrade'@'127.0.0.1' IDENTIFIED BY '%s', 'azpublisher'@'127.0.0.1' IDENTIFIED BY '%s' ACCOUNT LOCK;\n" "$backup" "$upgrade" "$publisher"
+  printf "CREATE USER 'azbackup'@'127.0.0.1' IDENTIFIED BY '%s', 'azupgrade'@'127.0.0.1' IDENTIFIED BY '%s', 'azpublisher'@'127.0.0.1' IDENTIFIED BY '%s', 'azpurge'@'127.0.0.1' IDENTIFIED BY '%s' ACCOUNT LOCK;\n" "$backup" "$upgrade" "$publisher" "$purge"
   cat "$base/publisher-grants.sql" || exit 1
-  printf "ALTER USER 'azbackup'@'127.0.0.1', 'azupgrade'@'127.0.0.1', 'azpublisher'@'127.0.0.1' ACCOUNT UNLOCK;\n"
+  printf "ALTER USER 'azbackup'@'127.0.0.1', 'azupgrade'@'127.0.0.1', 'azpublisher'@'127.0.0.1', 'azpurge'@'127.0.0.1' ACCOUNT UNLOCK;\n"
 } | mysql --no-defaults --no-login-paths --protocol=socket --batch --silent -uroot -p azerothcms 2> >(sed -nE 's/^(ERROR [0-9]+).*/\1/p' >&2)
 echo "Publisher accounts provisioned"

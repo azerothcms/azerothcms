@@ -7,6 +7,8 @@ import {
   locked,
   current,
   ingest,
+  candidateRun,
+  completeness,
   syncLabels,
   syncDetails,
 } from "../../apps/sync/src/store.ts"
@@ -23,6 +25,7 @@ export function plan(args) {
     .map((arg) => {
       const [product, version, id, ...extra] = arg.split(":")
       if (
+        product !== "wowf" ||
         !isProduct(product) ||
         seen.has(product) ||
         extra.length ||
@@ -58,8 +61,7 @@ async function stage(conn, { product, version, previous }) {
   if (!rows.length && active !== previous)
     throw Error("Unexpected current run for " + product)
   await validateBuild(version, product)
-  const min =
-    product === "wow" ? 100000 : product === "wow_classic" ? 20000 : 5000
+  const min = 5000
   let { runId } = await ingest(
     conn,
     version,
@@ -68,22 +70,27 @@ async function stage(conn, { product, version, previous }) {
     product
   )
   // A legacy active batch must stay untouched until all products validate.
-  if (runId === active) {
+  const [[published]] = await conn.query(
+    "SELECT COUNT(*) n FROM game_build_releases WHERE run_id=? AND locale=? AND product=?",
+    [runId, locale, product]
+  )
+  if (runId === active || published.n) {
+    const original = runId
     await conn.beginTransaction()
     try {
       const [copy] = await conn.query(
         "INSERT INTO sync_runs(build_id,product,locale,status,finished_at,item_rows,sparse_rows,matched_rows) SELECT build_id,product,locale,status,NOW(),item_rows,sparse_rows,matched_rows FROM sync_runs WHERE id=? AND status='ready'",
-        [active]
+        [original]
       )
       if (copy.affectedRows !== 1) throw Error("Missing legacy batch")
       runId = copy.insertId
       await conn.query(
         "INSERT INTO game_items SELECT ?,item_id,class_id,subclass_id,icon_file_data_id,quality_id,base_item_level,inventory_type FROM game_items WHERE run_id=?",
-        [runId, active]
+        [runId, original]
       )
       await conn.query(
         "INSERT INTO game_item_locales SELECT ?,locale,item_id,name FROM game_item_locales WHERE run_id=?",
-        [runId, active]
+        [runId, original]
       )
       await conn.commit()
     } catch (error) {
@@ -91,21 +98,13 @@ async function stage(conn, { product, version, previous }) {
       throw error
     }
   }
-  // Only this connection sees the candidate. Nested GET_LOCK is recursive in MySQL.
-  await conn.query(
-    "CREATE TEMPORARY TABLE game_releases (product varchar(32),locale varchar(8),run_id int unsigned,PRIMARY KEY(product,locale)) ENGINE=InnoDB"
+  await syncLabels(conn, download, product, runId)
+  await syncDetails(
+    conn,
+    (v) => streamDownload("ItemSparse", v),
+    product,
+    runId
   )
-  try {
-    await conn.query("INSERT INTO game_releases VALUES (?,?,?)", [
-      product,
-      locale,
-      runId,
-    ])
-    await syncLabels(conn, download, product)
-    await syncDetails(conn, (v) => streamDownload("ItemSparse", v), product)
-  } finally {
-    await conn.query("DROP TEMPORARY TABLE game_releases")
-  }
   return runId
 }
 
@@ -116,7 +115,7 @@ export async function verifyCatalog(conn, entries) {
       SELECT r.id,r.matched_rows,
         (SELECT COUNT(*) FROM game_item_inventory_types WHERE run_id=r.id AND locale=r.locale) slots,
         (SELECT COUNT(*) FROM game_item_bind_types WHERE run_id=r.id AND locale=r.locale) binds
-      FROM game_releases p JOIN sync_runs r ON p.run_id=r.id AND p.product=r.product AND p.locale=r.locale
+      FROM game_releases p JOIN sync_runs r ON p.run_id=r.id AND p.product=r.product AND p.locale=r.locale JOIN game_build_releases h ON h.run_id=r.id AND h.product=r.product AND h.locale=r.locale AND h.build_id=r.build_id
       JOIN game_builds b ON b.id=r.build_id AND b.product=r.product
       WHERE p.product=? AND p.locale=? AND b.version=? AND r.status='ready'`,
       [product, locale, version]
@@ -124,23 +123,24 @@ export async function verifyCatalog(conn, entries) {
     const row = rows[0]
     if (!row || row.slots !== 28 || row.binds !== 4 || !row.matched_rows)
       throw Error("Catalog mismatch: " + product)
+    const full = await completeness(conn, row.id, row.matched_rows)
+    if (!full.base || !full.details || !full.labels)
+      throw Error("Incomplete release")
     const fields = Array.from({ length: 5 }, (_, i) => [
       "min_damage_" + i,
       "max_damage_" + i,
     ]).flat()
     const [[data]] = await conn.query(
       `SELECT COUNT(*) n,COUNT(bonding) bonds,COUNT(damage_type) types,
-      COUNT(COALESCE(${fields.join(",")})) ranges_present,
-      COUNT(CASE WHEN ${fields.map((f) => f + " IS NOT NULL").join(" AND ")} THEN 1 END) complete_ranges
+      COUNT(COALESCE(${fields.join(",")})) ranges_present
       FROM game_item_details WHERE run_id=? AND locale=?`,
       [row.id, locale]
     )
-    const direct = product !== "wow" && product !== "wowf"
     if (
       data.n !== row.matched_rows ||
       !data.bonds ||
       !data.types ||
-      (direct ? !data.complete_ranges : data.ranges_present !== 0)
+      data.ranges_present !== 0
     )
       throw Error("Combat mismatch: " + product)
   }
@@ -150,23 +150,39 @@ export async function promote(conn, entries, beforeCommit = async () => {}) {
   async function next(i) {
     if (i < entries.length)
       return locked(conn, () => next(i + 1), entries[i].product)
-    const changes = []
+    const candidates = []
     for (const entry of entries) {
       const previous = await current(conn, entry.product)
       const run = await stage(conn, entry)
-      if (run !== (await current(conn, entry.product)))
-        changes.push({ ...entry, previous, run })
+      const candidate = await candidateRun(conn, entry.product, run)
+      if (!candidate || candidate.version !== entry.version)
+        throw Error("Unexpected candidate version")
+      const status = await completeness(conn, run, candidate.matchedRows)
+      if (!status.base || !status.details || !status.labels)
+        throw Error("Incomplete candidate")
+      candidates.push({ ...entry, previous, run, build: candidate.buildId })
     }
     await beforeCommit()
     await conn.beginTransaction()
     try {
-      for (const { product, previous, run } of changes) {
+      for (const { product, previous, run, build, version } of candidates) {
         const [rows] = await conn.query(
           "SELECT run_id FROM game_releases WHERE product=? AND locale=? FOR UPDATE",
           [product, locale]
         )
         if ((rows[0]?.run_id ?? 0) !== previous)
           throw Error("Active release changed")
+        const target = await candidateRun(conn, product, run, true)
+        if (!target || target.buildId !== build || target.version !== version)
+          throw Error("Candidate changed")
+        const status = await completeness(conn, run, target.matchedRows)
+        if (!status.base || !status.details || !status.labels)
+          throw Error("Incomplete candidate")
+        await conn.query(
+          "INSERT INTO game_build_releases(product,locale,build_id,run_id) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE run_id=?",
+          [product, locale, build, run, run]
+        )
+        if (previous === run) continue
         await conn.query(
           "INSERT INTO game_releases(product,locale,run_id) VALUES (?,?,?) ON DUPLICATE KEY UPDATE run_id=?",
           [product, locale, run, run]
@@ -174,7 +190,7 @@ export async function promote(conn, entries, beforeCommit = async () => {}) {
       }
       await verifyCatalog(conn, entries)
       await conn.commit()
-      return changes
+      return candidates.filter((c) => c.previous !== c.run)
     } catch (error) {
       await conn.rollback()
       throw error
@@ -185,12 +201,16 @@ export async function promote(conn, entries, beforeCommit = async () => {}) {
 
 async function main() {
   const entries = plan(process.argv.slice(2))
-  if (entries.length !== 6) throw Error("Expected six products")
+  if (entries.length !== 1) throw Error("Expected only wowf")
   if (process.env.PLAN_ONLY === "1") return
   const { pool } = openDatabase()
   try {
     const conn = await pool.getConnection()
     try {
+      if (process.env.VERIFY_ONLY === "1") {
+        await verifyCatalog(conn, entries)
+        return
+      }
       console.log = console.error
       const changes = await promote(conn, entries, async () => {
         process.stdout.write("READY\n")
@@ -208,7 +228,7 @@ async function main() {
         }
       })
       await verifyCatalog(conn, entries)
-      console.error("Verified all six product builds and combat data", changes)
+      console.error("Verified wowf build and combat data", changes)
     } finally {
       conn.destroy()
     }

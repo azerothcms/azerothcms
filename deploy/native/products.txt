@@ -1,6 +1,1 @@
-wow:12.1.7.71586:4
-wow_classic:5.5.4.71317:13
-wow_classic_era:1.15.9.71313:14
 wowf:1.60.1.71619:12
-wow_classic_titan:3.80.2.71312:0
-wow_anniversary:2.5.6.71321:0
