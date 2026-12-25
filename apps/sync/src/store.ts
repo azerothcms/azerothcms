@@ -3,26 +3,43 @@ import type {
   ResultSetHeader,
   RowDataPacket,
 } from "@workspace/database"
+import {
+  DEFAULT_LOCALE,
+  DEFAULT_PRODUCT,
+  type Product,
+} from "@workspace/database/products"
 import { collect, type Item, type Source } from "./parse.ts"
 import { versionOf } from "./wago.ts"
 
-const scope = "product='wow' AND locale='zhCN'"
-export async function current(conn: PoolConnection) {
+const scope = "product=? AND locale=?"
+export async function current(
+  conn: PoolConnection,
+  product: Product = DEFAULT_PRODUCT
+) {
   const [rows] = await conn.query<RowDataPacket[]>(
-    `SELECT run_id FROM game_releases WHERE ${scope}`
+    `SELECT run_id FROM game_releases WHERE ${scope}`,
+    [product, DEFAULT_LOCALE]
   )
   return Number(rows[0]?.run_id ?? 0)
 }
 
-export async function locked<T>(conn: PoolConnection, work: () => Promise<T>) {
+export async function locked<T>(
+  conn: PoolConnection,
+  work: () => Promise<T>,
+  product: Product = DEFAULT_PRODUCT
+) {
   const [rows] = await conn.query<RowDataPacket[]>(
-    "SELECT GET_LOCK(CONCAT(DATABASE(),':wow:zhCN'),0) AS acquired"
+    "SELECT GET_LOCK(CONCAT(DATABASE(),':',?,':',?),0) AS acquired",
+    [product, DEFAULT_LOCALE]
   )
   if (rows[0]?.acquired !== 1) throw new Error("Another sync is running")
   try {
     return await work()
   } finally {
-    await conn.query("SELECT RELEASE_LOCK(CONCAT(DATABASE(),':wow:zhCN'))")
+    await conn.query("SELECT RELEASE_LOCK(CONCAT(DATABASE(),':',?,':',?))", [
+      product,
+      DEFAULT_LOCALE,
+    ])
   }
 }
 
@@ -46,7 +63,7 @@ async function insertBatch(conn: PoolConnection, id: number, batch: Item[]) {
   await conn.execute(
     "INSERT INTO game_item_locales (run_id,item_id,locale,name) VALUES " +
       tuples(4),
-    batch.flatMap((i) => [id, i.id, "zhCN", i.name])
+    batch.flatMap((i) => [id, i.id, DEFAULT_LOCALE, i.name])
   )
 }
 
@@ -54,36 +71,45 @@ export async function ingest(
   conn: PoolConnection,
   version: string,
   source: Source,
-  minRows: number
+  minRows: number,
+  product: Product = DEFAULT_PRODUCT
 ) {
   versionOf(version)
   // Only the lock owner can be loading this product and locale. If it died,
   // MySQL rolled back its writes but the initial run record survived.
   await conn.query(
-    `UPDATE sync_runs SET status='failed', finished_at=NOW(), error='Interrupted import' WHERE ${scope} AND status IN ('loading','validating')`
+    `UPDATE sync_runs SET status='failed', finished_at=NOW(), error='Interrupted import' WHERE ${scope} AND status IN ('loading','validating')`,
+    [product, DEFAULT_LOCALE]
   )
   const [build] = await conn.execute<ResultSetHeader>(
-    "INSERT INTO game_builds (product,version) VALUES ('wow',?) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)",
-    [version]
+    "INSERT INTO game_builds (product,version) VALUES (?,?) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)",
+    [product, version]
   )
   const [existing] = await conn.execute<RowDataPacket[]>(
     `SELECT id FROM sync_runs WHERE ${scope} AND build_id=? AND status='ready' ORDER BY id DESC LIMIT 1`,
-    [build.insertId]
+    [product, DEFAULT_LOCALE, build.insertId]
   )
   if (existing.length)
     return { runId: Number(existing[0]!.id), version, reused: true }
   const [start] = await conn.execute<ResultSetHeader>(
-    "INSERT INTO sync_runs (product,locale,build_id) VALUES ('wow','zhCN',?)",
-    [build.insertId]
+    "INSERT INTO sync_runs (product,locale,build_id) VALUES (?,?,?)",
+    [product, DEFAULT_LOCALE, build.insertId]
   )
   const runId = start.insertId
   try {
     const [baseline] = await conn.query<RowDataPacket[]>(
-      `SELECT matched_rows FROM sync_runs WHERE id=(SELECT run_id FROM game_releases WHERE ${scope})`
+      "SELECT r.matched_rows,b.version FROM game_releases p JOIN sync_runs r ON r.id=p.run_id JOIN game_builds b ON b.id=r.build_id WHERE p.product=? AND p.locale=?",
+      [product, DEFAULT_LOCALE]
     )
+    // A known older build is not expected to match the current catalog size.
+    const active = baseline[0]
+    const currentOrNewer =
+      active &&
+      BigInt(version.split(".")[3]!) >=
+        BigInt(versionOf(active.version).split(".")[3]!)
     const threshold = Math.max(
       minRows,
-      Math.ceil(Number(baseline[0]?.matched_rows ?? 0) * 0.95)
+      currentOrNewer ? Math.ceil(Number(active.matched_rows) * 0.95) : 0
     )
     // Keep incomplete batches invisible. Roll back all item writes on parse or validation failure.
     let writing = false
@@ -103,8 +129,8 @@ export async function ingest(
         `Only ${stats.matched} matches, expected at least ${threshold}`
       )
     const [counts] = await conn.execute<RowDataPacket[]>(
-      "SELECT COUNT(*) AS n FROM game_item_locales WHERE run_id=? AND locale='zhCN'",
-      [runId]
+      "SELECT COUNT(*) AS n FROM game_item_locales WHERE run_id=? AND locale=?",
+      [runId, DEFAULT_LOCALE]
     )
     if (Number(counts[0]?.n) !== stats.matched)
       throw new Error("Stored item count mismatch")
@@ -132,23 +158,25 @@ export function message(error: unknown) {
 export async function publish(
   conn: PoolConnection,
   runId: number,
-  expected: number
+  expected: number,
+  product: Product = DEFAULT_PRODUCT
 ) {
   await conn.beginTransaction()
   try {
     const [active] = await conn.query<RowDataPacket[]>(
-      `SELECT run_id FROM game_releases WHERE ${scope} FOR UPDATE`
+      `SELECT run_id FROM game_releases WHERE ${scope} FOR UPDATE`,
+      [product, DEFAULT_LOCALE]
     )
     if (Number(active[0]?.run_id ?? 0) !== expected)
       throw new Error("Active release changed")
     const [target] = await conn.execute<RowDataPacket[]>(
       `SELECT id FROM sync_runs WHERE id=? AND ${scope} AND status='ready' AND matched_rows>0 FOR UPDATE`,
-      [runId]
+      [runId, product, DEFAULT_LOCALE]
     )
     if (!target.length) throw new Error("Target batch is not ready")
     await conn.execute(
-      "INSERT INTO game_releases(product,locale,run_id) VALUES ('wow','zhCN',?) ON DUPLICATE KEY UPDATE run_id=?",
-      [runId, runId]
+      "INSERT INTO game_releases(product,locale,run_id) VALUES (?,?,?) ON DUPLICATE KEY UPDATE run_id=?",
+      [product, DEFAULT_LOCALE, runId, runId]
     )
     await conn.commit()
     return { previous: expected, active: runId }

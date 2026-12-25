@@ -31,7 +31,7 @@ export function openDatabase(url = process.env.DATABASE_URL) {
   )
   return { db: drizzle(pool), pool }
 }
-export { findPublishedItem, findPublishedRelease, searchReleaseItems } from "./items.ts"
+export { findPublishedItem, findPublishedRelease, listPublishedReleases, searchReleaseItems } from "./items.ts"
 export type {
   PoolConnection,
   ResultSetHeader,

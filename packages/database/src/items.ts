@@ -75,6 +75,27 @@ export async function findPublishedRelease(
   return row
 }
 
+// List only explicitly published, ready releases in this locale.
+export async function listPublishedReleases(
+  db: MySql2Database,
+  locale: string
+) {
+  return db
+    .select({
+      version: builds.version,
+      runId: runs.id,
+      product: releases.product,
+      locale: releases.locale,
+      matchedRows: runs.matchedRows,
+      itemRows: runs.itemRows,
+    })
+    .from(releases)
+    .innerJoin(runs, eq(runs.id, releases.runId))
+    .innerJoin(builds, eq(builds.id, runs.buildId))
+    .where(and(eq(releases.locale, locale), eq(runs.status, "ready")))
+    .orderBy(asc(releases.product))
+}
+
 export async function searchReleaseItems(
   db: MySql2Database,
   runId: number,

@@ -4,6 +4,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pipeline } from "node:stream/promises"
 import { setTimeout as wait } from "node:timers/promises"
+import {
+  DEFAULT_LOCALE,
+  DEFAULT_PRODUCT,
+  isProduct,
+  type Product,
+} from "@workspace/database/products"
 
 const origin = "https://wago.tools"
 export type Table = "Item" | "ItemSparse"
@@ -62,18 +68,40 @@ async function request<T>(
   }
 }
 
-export async function latest() {
-  return request("/api/builds/wow/latest", async (response) => {
+export async function latest(product: Product = DEFAULT_PRODUCT) {
+  if (!isProduct(product)) throw new Error("Invalid Wago product")
+  return request(`/api/builds/${product}/latest`, async (response) => {
     const build = await response.json()
-    if (build.product !== "wow") throw new Error("Unexpected Wago product")
+    if (build?.product !== product) throw new Error("Unexpected Wago product")
     return versionOf(build.version)
+  })
+}
+
+// Wago publishes historical versions in a product-keyed catalog. Never infer
+// the product from the version prefix or trust an unverified explicit build.
+export async function validateBuild(
+  version: string,
+  product: Product = DEFAULT_PRODUCT
+) {
+  versionOf(version)
+  if (!isProduct(product)) throw new Error("Invalid Wago product")
+  return request("/api/builds", async (response) => {
+    const builds = (await response.json())?.[product]
+    if (
+      !Array.isArray(builds) ||
+      !builds.some(
+        (build) => build?.product === product && build.version === version
+      )
+    )
+      throw new Error(`Wago build ${version} does not belong to ${product}`)
+    return version
   })
 }
 
 export async function* download(table: Table, version: string) {
   const dir = await mkdtemp(join(tmpdir(), "azerothcms-"))
   const path = join(dir, table + ".csv")
-  const route = `/db2/${table}/csv?build=${versionOf(version)}&locale=zhCN`
+  const route = `/db2/${table}/csv?build=${versionOf(version)}&locale=${DEFAULT_LOCALE}`
   try {
     console.log("Downloading", origin + route)
     await request(route, async (response) => {

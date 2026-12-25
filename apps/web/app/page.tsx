@@ -6,6 +6,7 @@ import {
   Layers,
   PackageSearch,
 } from "lucide-react"
+import { PRODUCTS } from "@workspace/database/products"
 import {
   Alert,
   AlertDescription,
@@ -22,44 +23,67 @@ import {
   CardTitle,
 } from "@workspace/ui/components/card"
 import { ItemSearch } from "@/components/item-search"
-import { getRelease } from "@/lib/game-data"
+import { ProductNavigation } from "@/components/product-navigation"
+import { getReleases } from "@/lib/game-data"
+import { parseProduct, productHref } from "@/lib/product-query"
 
 export const dynamic = "force-dynamic"
 
-export default async function Page() {
-  const result = await getRelease()
-  const release = result.status === "ready" ? result.release : null
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<{ product?: string | string[] }>
+}) {
+  const input = parseProduct((await searchParams).product)
+  const product = input.valid ? input.product : undefined
+  const catalog = await getReleases()
+  const release = catalog.releases.find((row) => row.product === product)
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-12 px-4 py-12 sm:px-6 sm:py-20">
       <section className="mx-auto flex w-full max-w-2xl flex-col gap-6 text-center">
-        <div className="flex justify-center">
-          <Badge variant="secondary">
-            {release ? `正式服 · ${release.version}` : "正式服 · 等待发布"}
-          </Badge>
-        </div>
+        <ProductNavigation
+          releases={catalog.releases}
+          product={product}
+          path="/"
+        />
         <div className="flex flex-col gap-3">
           <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
             探索艾泽拉斯的游戏数据
           </h1>
           <p className="text-base text-pretty text-muted-foreground sm:text-lg">
-            查找魔兽世界物品，了解游戏版本与数据来源。一切查询都基于已发布的真实游戏数据。
+            查找魔兽世界物品，了解游戏版本与数据来源。一切查询均基于已发布的真实游戏数据。
           </p>
         </div>
-        <ItemSearch />
-        <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground">
-          <span>快捷查询</span>
-          {[25, 35, 36].map((id) => (
-            <Link
-              key={id}
-              href={`/items?q=${id}`}
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-            >
-              #{id}
-            </Link>
-          ))}
-        </div>
+        {product && (
+          <>
+            {!release && (
+              <div className="flex justify-center">
+                <Badge variant="secondary">{PRODUCTS[product]}</Badge>
+              </div>
+            )}
+            <ItemSearch product={product} />
+            <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground">
+              <span>快捷查询</span>
+              {[25, 35, 36].map((id) => (
+                <Link
+                  key={id}
+                  href={productHref("/items", product, String(id))}
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                >
+                  #{id}
+                </Link>
+              ))}
+            </div>
+          </>
+        )}
       </section>
-      {release ? (
+      {!input.valid ? (
+        <Alert variant="destructive">
+          <CircleAlert />
+          <AlertTitle>无效的游戏版本</AlertTitle>
+          <AlertDescription>请选择已发布的游戏版本。</AlertDescription>
+        </Alert>
+      ) : release ? (
         <section
           aria-labelledby="catalog-title"
           className="flex flex-col gap-4"
@@ -87,7 +111,7 @@ export default async function Page() {
               </CardContent>
               <CardFooter>
                 <Link
-                  href="/items"
+                  href={productHref("/items", release.product)}
                   className={buttonVariants({ variant: "ghost" })}
                 >
                   浏览物品 <ArrowRight data-icon="inline-end" />
@@ -107,7 +131,9 @@ export default async function Page() {
                 </p>
               </CardContent>
               <CardFooter>
-                <Badge variant="outline">正式服 · wow</Badge>
+                <Badge data-product={release.product} variant="outline">
+                  {PRODUCTS[release.product]} · {release.product}
+                </Badge>
               </CardFooter>
             </Card>
             <Card>
@@ -132,12 +158,14 @@ export default async function Page() {
         <Alert>
           <CircleAlert />
           <AlertTitle>
-            {result.status === "not-ready"
+            {catalog.status === "ready"
               ? "暂无已发布的物品数据"
               : "暂时无法连接游戏数据库"}
           </AlertTitle>
           <AlertDescription>
-            数据恢复发布或数据库可用后，首页将自动显示最新公开批次。
+            {catalog.status === "ready"
+              ? "此游戏版本的数据尚未发布，请稍后再试或选择其他已发布版本。"
+              : "数据恢复连接或数据库配置完成后，首页会自动显示最新公开批次。"}
           </AlertDescription>
         </Alert>
       )}

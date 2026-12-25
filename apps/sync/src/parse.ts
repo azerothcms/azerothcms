@@ -50,9 +50,11 @@ async function read(
     skip_empty_lines: true,
     max_record_size: 1024 * 1024,
     columns: (headers: string[]) => {
-      for (const key of fields[table])
-        if (headers.filter((h) => h === key).length !== 1)
+      for (const key of fields[table]) {
+        const count = headers.filter((h) => h === key).length
+        if (count > 1 || (!count && (key === "ID" || key === "Display_lang")))
           throw new Error("Invalid " + table + " header: " + key)
+      }
       return headers.map((h) => (fields[table].includes(h) ? h : false))
     },
   })

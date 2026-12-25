@@ -9,7 +9,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./env": "./scripts/env.ts",
-    "./schema": "./src/schema.ts"
+    "./schema": "./src/schema.ts",
+    "./products": "./src/products.ts"
   },
   "scripts": {
     "generate": "drizzle-kit generate",

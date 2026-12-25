@@ -34,3 +34,28 @@ pnpm --filter docs start
 ## 应记录的指标
 
 每次同步保留产品、版本、语言、批次、耗时、下载大小、解析数、成功关联数、异常数和发布结果。主站跟踪查询耗时、错误比例与最后成功发布时间。先收集正常批次基线，再设告警阈值。日志不写入口令、完整连接串或原始请求凭据。
+
+## Debian 13.2 自有服务器部署目标（待实现与上线验证）
+
+用户确认生产域名 `db.lei.cool`，服务器 Debian 13.2，不使用 Docker，尚未安装 MySQL。服务器只读检查确认 x86_64、4 核、3.6 GiB 内存、57 GiB 可用磁盘、无 Swap，只有 SSH 22 端口监听。已经配置并验证 2 GiB Swap 作为构建峰值缓冲。采用原生 systemd + Caddy + GitHub Actions 发布，不在代码仓库保存 SSH 密钥、数据库连接串或证书。
+
+### 首次准备
+
+- 先核对 `cat /etc/os-release`、`dpkg --print-architecture`、`nproc`、`free -h`、`df -h`，确认域名 A/AAAA 记录与服务器公网地址、80/443 防火墙规则、现有 Caddy 站点和 SSH 端口；保留现有服务，不盲目覆盖全局配置。
+- MySQL 选择官方 8.4 LTS 系列。已核对 [Oracle MySQL Debian trixie 8.4 LTS APT 仓库](https://repo.mysql.com/apt/debian/dists/trixie/mysql-8.4-lts/) 存在；实际架构与签名包需在服务器验证。按 [官方 APT 安装文档](https://dev.mysql.com/doc/mysql-apt-repo-quick-guide/en/) 添加官方签名仓库、选定 8.4 LTS、安装 `mysql-server`，不使用 Debian 的 MariaDB 默认元包代替 MySQL。未确认架构前不要盲装。
+- 用非 root 专用部署用户和服务用户。Node 版本应满足工作区真实要求（数据库原生 TypeScript 至少 22.18.0，pnpm 版本 `11.25.0`，选择已验证兼容的受支持 Node 版本）；用户选择从官方 NVM Git 仓库固定 v0.42.0 安装到 /opt/nvm，Node.js 26.15.1 LTS 与本地一致，pnpm 11.25.0；服务和部署脚本显式 PATH 为 /opt/nvm/versions/node/v26.15.1/bin，不依赖登录交互环境。
+- MySQL 仅监听回环，数据库 `azerothcms` 使用 InnoDB/utf8mb4。分离 Web 只读账号、同步写入账号和迁移账号；采用安全随机口令，凭据放服务器权限受限的环境文件。运行 `pnpm --filter @workspace/database migrate`、`check`，先导入并验证发布产品，再公开网站。
+
+### 代码自动部署
+
+GitHub `main` → CI（冻结 lockfile、类型检查、lint、数据库/同步测试、Web/Docs 生产构建）→ 受保护 production 环境 → SSH 专用最小权限账号 → 在服务器独立 release 目录检出确切 Git SHA 并构建 → 本机健康检查 → 原子切换 current 指针并重启 systemd → 经 `https://db.lei.cool` 验证。构建或健康检查失败绝不覆盖上一可用 release；保留上一 SHA 以支持回滚。生产数据库迁移要求先备份并确认向后兼容，不把应用回滚等同于数据库回滚。
+
+按 [Caddy 官方 Debian 安装文档](https://caddyserver.com/docs/install) 使用官方原生软件包和 systemd 服务，保留已有 Caddyfile 的其他站点。为 `db.lei.cool` 新增独立站点块，反代 `127.0.0.1:3000`。配置后执行 `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`，验证通过才 `systemctl reload caddy`。Caddy [自动 HTTPS](https://caddyserver.com/docs/automatic-https) 负责证书申请、续期和 HTTP 跳转；确认 DNS 与 80/443 可达。Docs 服务独立运行在回环 3001，是否公开及单独域名由用户确定。Wago 同步作为独立按需/定时任务，不因每次提交重导所有产品；发布指针仍经过质量门槛。
+
+GitHub Actions 仅允许受信任 main 的生产部署，使用固定主机公钥校验（不能禁用 StrictHostKeyChecking），凭据存 [GitHub Environments / Secrets](https://docs.github.com/en/actions/concepts/workflows-and-actions/deployment-environments)，部署互斥，不给 SSH 账号不必要的 root 权限。首次服务器准备手工确认后执行；后续每次 main 推送自动完成构建和部署。当前尚未连接服务器、安装软件、设置凭据或配置 DNS，本节是已确认目标，不代表线上已部署。
+
+```caddyfile
+db.lei.cool {
+  reverse_proxy 127.0.0.1:3000
+}
+```

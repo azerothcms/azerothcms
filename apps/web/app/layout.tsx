@@ -2,7 +2,8 @@ import type { Metadata } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
 import "@workspace/ui/globals.css"
 import { ThemeProvider } from "@/components/theme-provider"
-import { SiteHeader } from "@/components/site-header"
+import { HeaderLinks, SiteHeader } from "@/components/site-header"
+import { Suspense } from "react"
 import { cn } from "@workspace/ui/lib/utils"
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-sans" })
@@ -33,7 +34,9 @@ export default function RootLayout({
       <body>
         <ThemeProvider>
           <div className="flex min-h-svh flex-col">
-            <SiteHeader />
+            <Suspense fallback={<HeaderLinks />}>
+              <SiteHeader />
+            </Suspense>
             <main className="flex-1">{children}</main>
             <footer className="border-t px-4 py-5 text-center text-xs text-muted-foreground">
               AzerothCMS · 游戏数据来自{" "}

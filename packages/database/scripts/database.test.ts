@@ -7,8 +7,15 @@ import { openDatabase } from "../src/index.ts"
 import {
   findPublishedItem,
   findPublishedRelease,
+  listPublishedReleases,
   searchReleaseItems,
 } from "../src/items.ts"
+import {
+  DEFAULT_LOCALE,
+  DEFAULT_PRODUCT,
+  isProduct,
+  PRODUCTS,
+} from "../src/products.ts"
 import { builds, itemLocales, items, releases, runs } from "../src/schema.ts"
 
 test("reject invalid configuration before creating a pool", () => {
@@ -112,6 +119,140 @@ test("published items respect batch, locale and product boundaries", async () =>
     )
     assert.deepEqual(
       await db.select().from(builds).where(eq(builds.product, product)),
+      []
+    )
+  } finally {
+    await pool.end()
+  }
+})
+
+test("supported product IDs are exact, not object keys or coercions", () => {
+  assert.deepEqual(Object.keys(PRODUCTS).sort(), [
+    "wow",
+    "wow_classic",
+    "wow_classic_era",
+    "wowf",
+  ])
+  assert.equal(DEFAULT_PRODUCT, "wow")
+  assert.equal(DEFAULT_LOCALE, "zhCN")
+  for (const product of Object.keys(PRODUCTS))
+    assert.equal(isProduct(product), true)
+  for (const invalid of [
+    null,
+    undefined,
+    0,
+    ["wow"],
+    {},
+    "",
+    "WOW",
+    "wowt",
+    "constructor",
+    "__proto__",
+    "../wow",
+  ]) {
+    assert.equal(isProduct(invalid), false)
+  }
+})
+
+test("release catalogue and same item IDs remain independently scoped by product", async () => {
+  const { db, pool } = openDatabase()
+  // Use real product keys under a unique artificial locale. No published
+  // zhCN rows or other genuine release pointers are touched.
+  const locale = "t" + randomUUID().slice(0, 7)
+  const version = "0.0.0." + Date.now().toString()
+  const rollback = new Error("rollback catalogue test data")
+  try {
+    await assert.rejects(
+      db.transaction(async (tx) => {
+        async function add(
+          product: string,
+          name: string,
+          status: "ready" | "loading"
+        ) {
+          const [build] = await tx.insert(builds).values({ product, version })
+          const [batch] = await tx
+            .insert(runs)
+            .values({
+              product,
+              locale,
+              buildId: build.insertId,
+              status,
+              matchedRows: 1,
+              itemRows: 1,
+            })
+          const runId = batch.insertId
+          await tx.insert(items).values({ runId, itemId: 25, qualityId: 0 })
+          await tx
+            .insert(itemLocales)
+            .values({ runId, itemId: 25, locale, name })
+          await tx.insert(releases).values({ product, locale, runId })
+          return runId
+        }
+        const retail = await add("wow", "Retail scoped item", "ready")
+        const forever = await add("wowf", "Forever scoped item", "ready")
+        const pending = await add("wow_classic", "Loading item", "loading")
+        assert.notEqual(retail, forever)
+        const active = await listPublishedReleases(tx, locale)
+        assert.deepEqual(
+          active
+            .map((r) => [r.product, r.locale, r.version, r.runId])
+            .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+          [
+            ["wow", locale, version, retail],
+            ["wowf", locale, version, forever],
+          ]
+        )
+        assert.equal(
+          active.some((r) => r.runId === pending),
+          false
+        )
+        assert.equal(
+          (await findPublishedRelease(tx, "wow", locale))?.runId,
+          retail
+        )
+        assert.equal(
+          (await findPublishedRelease(tx, "wowf", locale))?.runId,
+          forever
+        )
+        assert.equal(
+          await findPublishedRelease(tx, "wow_classic", locale),
+          undefined
+        )
+        assert.equal(
+          (await findPublishedItem(tx, "wow", locale, 25))?.name,
+          "Retail scoped item"
+        )
+        assert.equal(
+          (await findPublishedItem(tx, "wowf", locale, 25))?.name,
+          "Forever scoped item"
+        )
+        assert.equal(
+          await findPublishedItem(tx, "wow_classic", locale, 25),
+          undefined
+        )
+        assert.equal(
+          (await searchReleaseItems(tx, retail, locale, "25"))[0]?.name,
+          "Retail scoped item"
+        )
+        assert.equal(
+          (await searchReleaseItems(tx, forever, locale, "25"))[0]?.name,
+          "Forever scoped item"
+        )
+        assert.deepEqual(
+          await searchReleaseItems(tx, retail, locale, "Forever"),
+          []
+        )
+        assert.deepEqual(
+          await searchReleaseItems(tx, forever, locale, "Retail"),
+          []
+        )
+        throw rollback
+      }),
+      (error) => error === rollback
+    )
+    assert.deepEqual(await listPublishedReleases(db, locale), [])
+    assert.deepEqual(
+      await db.select().from(builds).where(eq(builds.version, version)),
       []
     )
   } finally {
