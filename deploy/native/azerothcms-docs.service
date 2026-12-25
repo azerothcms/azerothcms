@@ -1,0 +1,23 @@
+[Unit]
+Description=AzerothCMS developer documentation
+After=azerothcms-web.service
+PartOf=azerothcms-web.service
+
+[Service]
+Type=simple
+User=azweb
+Group=azweb
+WorkingDirectory=/www/azerothcms/current/apps/docs
+Environment=NODE_ENV=production
+Environment=PATH=/opt/nvm/versions/node/v26.15.1/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/nvm/versions/node/v26.15.1/bin/node /www/azerothcms/current/apps/docs/node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3001
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

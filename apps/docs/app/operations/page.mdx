@@ -126,3 +126,21 @@ CNB 访问令牌 [官方说明](https://docs.cnb.cool/zh/guide/access-token.html
 国内构建不再调用 Google Fonts：保留同一 Geist 字体家族，使用官方 OFL-1.1 Geist npm 包固定 1.10.0，经腾讯 npm 镜像核实存在；由 next/font/local 打包本地字体，构建不依赖 Google Fonts 外网。腾讯 npm 镜像已核实 next 16.5.1、react 19.3.1、mysql2 3.27.0、drizzle-orm 0.45.4、pnpm 11.25.0 的实际版本和 integrity 字段。
 
 Debian 首次 CNB prepare 实测 Web/Docs 编译成功但 pnpm 11 的环境变量没有实际启用 copy，硬链接导致运行组检查失败。部署脚本改为显式 --config.package-import-method=copy，先验证暂存文件没有共享硬链接，才统一 azweb 组并保留权限检查；不修改私有共享 store 或放宽权限。手动运行前进入 /www/azerothcms 并使用 sudo -H -u azdeploy，避免 root 工作目录导致 pnpm EACCES。
+
+## docs.lei.cool 独立文档应用
+
+Docs 与主站由同一 Git SHA 的已准备 release 提供，Docs 是独立 Next.js 生产应用，不是源代码目录的静态公开。仓库提供 `deploy/native/azerothcms-docs.service`，运行用户与组都是 azweb，工作目录为 /www/azerothcms/current/apps/docs，使用固定的 Node 26.15.1 运行 Next.js，仅监听 127.0.0.1:3001，不读取 Web 的数据库凭据或 EnvironmentFile。
+
+先完成首次主站部署并确认 current 对应的 release 含 Docs 生产构建，再由服务器管理员从已验收的仓库版本安装新服务文件与更新后的 root 所有激活脚本。必须保留原 sudoers 的 Web 服务重启/停止授权，无需给 azdeploy 额外的 Docs sudo 权限。
+
+```bash
+sudo install -o root -g root -m 0644 deploy/native/azerothcms-docs.service /etc/systemd/system/azerothcms-docs.service
+sudo install -o root -g root -m 0755 deploy/native/deploy.sh /usr/local/libexec/azerothcms-deploy
+sudo systemctl daemon-reload
+sudo systemctl enable --now azerothcms-docs.service
+curl -fsS http://127.0.0.1:3001/ >/dev/null
+```
+
+将 `deploy/native/Caddyfile` 的 docs.lei.cool 站点块合并到现有服务器 Caddyfile，不覆盖其他站点。域名 DNS 指向服务器、HTTPS 可用后，Caddy 将请求反代到回环端口 3001，始终禁止直接公开源代码或内部端口。合并配置后由管理员执行 `caddy validate --config /etc/caddy/Caddyfile`、`systemctl reload caddy`，从本地及公网 HTTPS 验证文档首页。
+
+服务通过 PartOf=azerothcms-web.service 和 After=azerothcms-web.service 随 Web 停止及重启，两个应用始终使用同一 current 符号链接。激活脚本透过只读 systemctl is-enabled 判断 Docs 是否启用；若已启用，Web /api/health 返回正常且 Docs 根路径完整返回 HTTP 200 才认为新 release 健康。一方失败时恢复旧 current，原 Web restart 同时带动 Docs 重启，恢复后再次验证两者。尚未启用 Docs 的旧服务器保持原有 Web-only 健康检查，不新增 sudo 权限，也不自动启用文档服务。首个部署失败且无旧 release 时停止 Web（Docs 随之停止），不保留无效 current。

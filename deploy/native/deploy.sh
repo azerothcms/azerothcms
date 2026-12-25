@@ -6,6 +6,7 @@ export PATH=/opt/nvm/versions/node/v26.15.1/bin:/usr/local/bin:/usr/bin:/bin
 readonly root=/www/azerothcms
 readonly releases="$root/releases"
 readonly unit=azerothcms-web.service
+readonly docs_unit=azerothcms-docs.service
 
 die() { echo "$*" >&2; exit 1; }
 [[ $# -ge 2 ]] || die "Usage: $0 prepare|receive SHA SHA256 size < archive.tar.gz; or deploy|rollback SHA"
@@ -89,10 +90,22 @@ switch_to() {
   ln -s "$target" "$link"
   mv -Tf "$link" "$root/current"
 }
+docs_enabled=false
+if /usr/bin/systemctl is-enabled --quiet "$docs_unit" 2>/dev/null; then
+  docs_enabled=true
+fi
+
 healthy() {
+  local docs_status
   for _ in {1..30}; do
     if curl -fsS --max-time 3 http://127.0.0.1:3000/api/health 2>/dev/null | grep -qx '{"status":"ok"}'; then
-      return 0
+      # Docs has PartOf=web, so restart and rollback require no extra sudo.
+      if [[ "$docs_enabled" == false ]]; then
+        return 0
+      fi
+      if docs_status=$(curl -fsS --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/ 2>/dev/null) && [[ "$docs_status" == 200 ]]; then
+        return 0
+      fi
     fi
     sleep 2
   done
@@ -102,6 +115,9 @@ healthy() {
 switch_to "$release"
 if sudo -n /usr/bin/systemctl restart "$unit" && healthy; then
   printf 'Active %s; health OK\n' "$sha"
+  if [[ "$docs_enabled" == true ]]; then
+    printf 'Documentation health OK\n'
+  fi
   exit 0
 fi
 
