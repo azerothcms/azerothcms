@@ -20,8 +20,10 @@ import {
 } from "../src/products.ts"
 import {
   builds,
+  itemBindTypes,
   itemClasses,
   itemDetails,
+  itemInventoryTypes,
   itemLocales,
   itemQualities,
   items,
@@ -29,6 +31,21 @@ import {
   releases,
   runs,
 } from "../src/schema.ts"
+
+type LegacyDetails = Omit<
+  ItemDetails,
+  "bonding" | "bindingName" | "damageType" | "damageRanges"
+>
+
+function legacyDetails(values: LegacyDetails): ItemDetails {
+  return {
+    ...values,
+    bonding: null,
+    bindingName: null,
+    damageType: null,
+    damageRanges: null,
+  }
+}
 
 test("reject invalid configuration before creating a pool", () => {
   assert.throws(() => openDatabase(""), /Missing DATABASE_URL/)
@@ -440,6 +457,7 @@ test("item pagination, combined filters and detail reads stay pinned to their im
           subclassId: 0,
           baseItemLevel: 0,
           inventoryType: 0,
+          inventoryTypeName: null,
           iconFileDataId: 0,
           className: null,
           subclassName: null,
@@ -455,6 +473,7 @@ test("item pagination, combined filters and detail reads stay pinned to their im
           subclassId: null,
           baseItemLevel: null,
           inventoryType: null,
+          inventoryTypeName: null,
           iconFileDataId: null,
           className: null,
           subclassName: null,
@@ -841,7 +860,7 @@ test("optional item details preserve signed and unsigned values, source blanks a
   const hasCode = (code: string) => (error: unknown) =>
     error instanceof Error &&
     (error.cause as NodeJS.ErrnoException)?.code === code
-  const none: ItemDetails = {
+  const none: LegacyDetails = {
     requiredLevel: null,
     stackable: null,
     maxCount: null,
@@ -852,7 +871,7 @@ test("optional item details preserve signed and unsigned values, source blanks a
     itemDelay: null,
     description: null,
   }
-  const source: ItemDetails = {
+  const source: LegacyDetails = {
     requiredLevel: -128,
     stackable: -2147483648,
     maxCount: -1,
@@ -863,7 +882,7 @@ test("optional item details preserve signed and unsigned values, source blanks a
     itemDelay: 65535,
     description: 'Line 1\n"Quoted" <script>alert(1)</script>',
   }
-  const zero: ItemDetails = {
+  const zero: LegacyDetails = {
     requiredLevel: 0,
     stackable: 0,
     maxCount: 0,
@@ -983,14 +1002,14 @@ test("optional item details preserve signed and unsigned values, source blanks a
         assert.equal(detail?.id, 10)
         assert.equal(detail?.name, "Prior item")
         assert.equal(detail?.qualityId, 0)
-        assert.deepEqual(detail?.details, source)
+        assert.deepEqual(detail?.details, legacyDetails(source))
         assert.deepEqual(
           (await findPublishedItem(tx, "wow", locale, 10))?.details,
-          source
+          legacyDetails(source)
         )
         assert.deepEqual(
           (await findReleaseItem(tx, runId, locale, 20))?.details,
-          none
+          legacyDetails(none)
         )
         assert.equal(
           (await findReleaseItem(tx, runId, locale, 30))?.details,
@@ -998,11 +1017,11 @@ test("optional item details preserve signed and unsigned values, source blanks a
         )
         assert.deepEqual(
           (await findReleaseItem(tx, runId, locale, 40))?.details,
-          zero
+          legacyDetails(zero)
         )
         const baseOnly = await findReleaseItem(tx, runId, locale, 50)
         assert.equal(baseOnly?.name, null)
-        assert.deepEqual(baseOnly?.details, source)
+        assert.deepEqual(baseOnly?.details, legacyDetails(source))
         assert.equal(
           (await findReleaseItem(tx, runId, otherLocale, 10))?.details,
           null
@@ -1010,15 +1029,15 @@ test("optional item details preserve signed and unsigned values, source blanks a
         assert.equal(await findReleaseItem(tx, runId, locale, 999), undefined)
         assert.deepEqual(
           (await findReleaseItem(tx, nextRun, locale, 10))?.details,
-          next
+          legacyDetails(next)
         )
         assert.deepEqual(
           (await findPublishedItem(tx, "wowf", locale, 10))?.details,
-          foreverValues
+          legacyDetails(foreverValues)
         )
         assert.deepEqual(
           (await findPublishedItem(tx, "wow", otherLocale, 10))?.details,
-          localizedValues
+          legacyDetails(localizedValues)
         )
         const list = await searchReleaseItems(tx, runId, locale, "10")
         assert.equal(list.length, 1)
@@ -1045,11 +1064,11 @@ test("optional item details preserve signed and unsigned values, source blanks a
         )
         assert.deepEqual(
           (await findReleaseItem(tx, runId, locale, 10))?.details,
-          source
+          legacyDetails(source)
         )
         assert.deepEqual(
           (await findReleaseItem(tx, runId, locale, 40))?.details,
-          zero
+          legacyDetails(zero)
         )
         assert.equal(
           (await findPublishedRelease(tx, "wow", locale))?.runId,
@@ -1061,19 +1080,19 @@ test("optional item details preserve signed and unsigned values, source blanks a
           .where(and(eq(releases.product, "wow"), eq(releases.locale, locale)))
         assert.deepEqual(
           (await findPublishedItem(tx, "wow", locale, 10))?.details,
-          next
+          legacyDetails(next)
         )
         assert.deepEqual(
           (await findReleaseItem(tx, runId, locale, 10))?.details,
-          source
+          legacyDetails(source)
         )
         assert.deepEqual(
           (await findPublishedItem(tx, "wowf", locale, 10))?.details,
-          foreverValues
+          legacyDetails(foreverValues)
         )
         assert.deepEqual(
           (await findPublishedItem(tx, "wow", otherLocale, 10))?.details,
-          localizedValues
+          legacyDetails(localizedValues)
         )
         throw rollback
       }),
@@ -1118,24 +1137,22 @@ test("six supported products isolate their published items, labels and details e
           ordinal: number
         ) {
           const [build] = await tx.insert(builds).values({ product, version })
-          const [batch] = await tx
-            .insert(runs)
-            .values({
-              product,
-              locale,
-              buildId: build.insertId,
-              status: "ready",
-              matchedRows: 1,
-              itemRows: 1,
-              sparseRows: 1,
-            })
+          const [batch] = await tx.insert(runs).values({
+            product,
+            locale,
+            buildId: build.insertId,
+            status: "ready",
+            matchedRows: 1,
+            itemRows: 1,
+            sparseRows: 1,
+          })
           const runId = batch.insertId
           const marker = product + ":" + version
           const name = marker + " item"
           const className = marker + " class"
           const subclassName = marker + " subclass"
           const qualityName = marker + " quality"
-          const details: ItemDetails = {
+          const originalDetails: LegacyDetails = {
             requiredLevel: ordinal,
             stackable: 1,
             maxCount: 0,
@@ -1146,36 +1163,82 @@ test("six supported products isolate their published items, labels and details e
             itemDelay: ordinal,
             description: marker + " detail",
           }
-          await tx
-            .insert(items)
-            .values({
-              runId,
-              itemId: 25,
-              classId: 2,
-              subclassId: 0,
-              qualityId: 0,
-            })
+          const inventoryTypeName = marker + " slot"
+          const bindingName = ordinal === 0 ? null : marker + " binding"
+          const bonding = ordinal === 0 ? 0 : 2
+          const damageRanges =
+            ordinal === 0
+              ? null
+              : [
+                  { min: ordinal, max: ordinal + 1 },
+                  { min: 0, max: 0 },
+                  { min: null, max: null },
+                  { min: 65535, max: 65535 },
+                  { min: 0, max: 0 },
+                ]
+          const details: ItemDetails = {
+            ...originalDetails,
+            bindingName,
+            bonding,
+            damageType: 0,
+            damageRanges,
+          }
+          await tx.insert(items).values({
+            runId,
+            itemId: 25,
+            classId: 2,
+            subclassId: 0,
+            qualityId: 0,
+            inventoryType: 19,
+          })
           await tx
             .insert(itemLocales)
             .values({ runId, locale, itemId: 25, name })
           await tx
             .insert(itemClasses)
             .values({ runId, locale, classId: 2, name: className })
-          await tx
-            .insert(itemSubclasses)
-            .values({
-              runId,
-              locale,
-              classId: 2,
-              subclassId: 0,
-              name: subclassName,
-            })
+          await tx.insert(itemSubclasses).values({
+            runId,
+            locale,
+            classId: 2,
+            subclassId: 0,
+            name: subclassName,
+          })
           await tx
             .insert(itemQualities)
             .values({ runId, locale, qualityId: 0, name: qualityName })
           await tx
+            .insert(itemInventoryTypes)
+            .values({
+              runId,
+              locale,
+              inventoryType: 19,
+              name: inventoryTypeName,
+            })
+          if (bindingName !== null)
+            await tx
+              .insert(itemBindTypes)
+              .values({ runId, locale, bonding, name: bindingName })
+          await tx
             .insert(itemDetails)
-            .values({ runId, locale, itemId: 25, ...details })
+            .values({
+              runId,
+              locale,
+              itemId: 25,
+              ...originalDetails,
+              bonding,
+              damageType: 0,
+              minDamage0: damageRanges?.[0]?.min,
+              maxDamage0: damageRanges?.[0]?.max,
+              minDamage1: damageRanges?.[1]?.min,
+              maxDamage1: damageRanges?.[1]?.max,
+              minDamage2: damageRanges?.[2]?.min,
+              maxDamage2: damageRanges?.[2]?.max,
+              minDamage3: damageRanges?.[3]?.min,
+              maxDamage3: damageRanges?.[3]?.max,
+              minDamage4: damageRanges?.[4]?.min,
+              maxDamage4: damageRanges?.[4]?.max,
+            })
           return {
             product,
             version,
@@ -1185,6 +1248,7 @@ test("six supported products isolate their published items, labels and details e
             className,
             subclassName,
             qualityName,
+            inventoryTypeName,
             details,
           }
         }
@@ -1213,6 +1277,63 @@ test("six supported products isolate their published items, labels and details e
               .filter((row) => row.product !== "wow_anniversary")
               .map(({ product, runId }) => ({ product, locale, runId }))
           )
+        await assert.rejects(
+          tx
+            .insert(itemInventoryTypes)
+            .values({
+              runId: titan.runId,
+              locale: missingLocale,
+              inventoryType: 19,
+              name: "wrong locale",
+            })
+            .execute(),
+          wrongParent
+        )
+        await assert.rejects(
+          tx
+            .insert(itemBindTypes)
+            .values({
+              runId: titan.runId,
+              locale: missingLocale,
+              bonding: 2,
+              name: "wrong locale",
+            })
+            .execute(),
+          wrongParent
+        )
+        await assert.rejects(
+          tx.transaction(async (replacement) => {
+            await replacement
+              .delete(itemInventoryTypes)
+              .where(eq(itemInventoryTypes.runId, titan.runId))
+            await replacement
+              .delete(itemBindTypes)
+              .where(eq(itemBindTypes.runId, titan.runId))
+            await replacement
+              .update(itemDetails)
+              .set({ bonding: 255, minDamage0: 0, maxDamage0: 0 })
+              .where(eq(itemDetails.runId, titan.runId))
+            await replacement
+              .insert(itemBindTypes)
+              .values({
+                runId: titan.runId,
+                locale: missingLocale,
+                bonding: 2,
+                name: "wrong locale",
+              })
+              .execute()
+          }),
+          wrongParent
+        )
+        assert.equal(
+          (await findReleaseItem(tx, titan.runId, locale, 25))
+            ?.inventoryTypeName,
+          titan.inventoryTypeName
+        )
+        assert.deepEqual(
+          (await findReleaseItem(tx, titan.runId, locale, 25))?.details,
+          titan.details
+        )
         const initial = await listPublishedReleases(tx, locale)
         assert.equal(initial.length, 5)
         assert.ok(initial.every((row) => row.product !== "wow_anniversary"))
@@ -1257,13 +1378,11 @@ test("six supported products isolate their published items, labels and details e
             .execute(),
           wrongParent
         )
-        await tx
-          .insert(releases)
-          .values({
-            product: "wow_anniversary",
-            locale,
-            runId: anniversary.runId,
-          })
+        await tx.insert(releases).values({
+          product: "wow_anniversary",
+          locale,
+          runId: anniversary.runId,
+        })
         const active = await listPublishedReleases(tx, locale)
         assert.equal(active.length, 6)
         assert.deepEqual(
@@ -1292,6 +1411,8 @@ test("six supported products isolate their published items, labels and details e
           assert.equal(published?.runId, fixture.runId)
           assert.equal(published?.version, fixture.version)
           assert.equal(published?.name, fixture.name)
+          assert.equal(published?.inventoryTypeName, fixture.inventoryTypeName)
+          assert.equal(published?.inventoryType, 19)
           assert.deepEqual(
             [
               published?.className,
@@ -1303,6 +1424,12 @@ test("six supported products isolate their published items, labels and details e
           assert.deepEqual(published?.details, fixture.details)
           const pinned = await findReleaseItem(tx, fixture.runId, locale, 25)
           assert.equal(pinned?.name, fixture.name)
+          assert.equal(pinned?.inventoryTypeName, fixture.inventoryTypeName)
+          assert.equal(
+            (await findReleaseItem(tx, fixture.runId, missingLocale, 25))
+              ?.inventoryTypeName,
+            null
+          )
           assert.deepEqual(
             [pinned?.className, pinned?.subclassName, pinned?.qualityName],
             [fixture.className, fixture.subclassName, fixture.qualityName]
@@ -1316,6 +1443,7 @@ test("six supported products isolate their published items, labels and details e
             [fixture.className, fixture.subclassName, fixture.qualityName]
           )
           assert.equal(Object.hasOwn(list[0]!, "details"), false)
+          assert.equal(Object.hasOwn(list[0]!, "inventoryTypeName"), false)
           assert.deepEqual(
             await searchReleaseItems(
               tx,

@@ -145,3 +145,13 @@ https://wago.tools/db2/ItemSparse/csv?build=12.1.7.71586&locale=zhCN
 ### 六产品本机数据验收
 
 新产品首批均验证 ready 并独立发布。泰坦重铸 run31 Item 46182、ItemSparse 46001，发布46001条，181条仅Item未纳入；周年纪念 run32 Item30151、ItemSparse30144，发布30126条，18条名称为空未纳入，7条仅Item未纳入。两个新产品完整同步标签（18/119/9、17/104/9）和详情（46001、30126）。旧四产品发布指针保持4/13/14/12，六产品合计385494条物品和详情、860条分类字典。未发布和异常字段继续按原规则拒绝。隔离数据库8/8、同步14/14、Web查询解析6/6。
+
+## v0.10 扩展真实装备字段（开发计划）
+
+六个实测 build 均可读取 GlobalStrings 的槽位 1–28 和四绑定键。精确 INVTYPE_ 后缀按 1–28：HEAD, NECK, SHOULDER, BODY, CHEST, WAIST, LEGS, FEET, WRIST, HAND, FINGER, TRINKET, WEAPON, SHIELD, RANGED, CLOAK, 2HWEAPON, BAG, TABARD, ROBE, WEAPONMAINHAND, WEAPONOFFHAND, HOLDABLE, AMMO, THROWN, RANGEDRIGHT, QUIVER, RELIC。不模糊匹配，0 不渲染槽位名称，29及更高未确认原始 ID 回退。绑定1 ITEM_BIND_ON_PICKUP，2 ITEM_BIND_ON_EQUIP，3 ITEM_BIND_ON_USE，4 ITEM_BIND_QUEST，0 无显示语句，其他值不猜；不使用 ITEM_SOULBOUND 当作绑定类型。六版中文槽位真实差异如零售脚部/腕部、进度脚/手腕、旧世公会徽章。现有 labels 命令完整解析全部五张字典并单事务替换同批字典，重复键/缺少已知键失败且回滚。
+
+[精确 WoWDBDefs ItemSparse](https://raw.githubusercontent.com/wowdev/WoWDBDefs/master/definitions/ItemSparse.dbd) 六版都有 Bonding、DamageType（u8）；进度、旧世、泰坦、周年布局 B51F7C79 实际存在 MinDamage_0..4 与 MaxDamage_0..4（u16），正式与无限布局没有这些列。若两组字段全无，保存全部 NULL；若仅部分有列，拒绝并回滚。0 原样保留。按源流式 details 同步，既有名称/等级/品质/装备类型/行数及发布指针校验保留。直接原始 ID25/35：进度 1–1/1–2；旧世、泰坦、周年 1–3/3–5，其余四对均 0；Retail/Forever 缺列。所有样本 DamageType=0；正式服 ID25/35 Bonding2，其他五版0。ItemDamageOneHand/TwoHand 表系数与进度服原始数组不一致，禁止第三方公式替代实际源。可对单个非零已验证伤害对与正数 ItemDelay 算术显示基础DPS参考值，标明未计缩放/修正；若多对、缺失或异常则不推算。获取/掉落关系暂无权威源，不能根据 StartQuestID 或价格推导。
+
+真实回填发现经典进度服 ItemSparse ID1117（Monster - Item, Fishing Pole）源伤害第0对为1/0，其余为0/0；数值位宽合法，但倒置不能显示为有效伤害。同步保留原值，不交换、不推测；界面隐藏无效伤害对及其DPS，单边NULL同理。严格表头组与字段位宽规则不变，避免因一条可信原始异常丢弃整个发布批次；隔离回归覆盖。
+
+本机真实六版回填完成：每版28装备位置和4绑定，共192条新增标签。原385494条物品与发布批次4/13/14/12/31/32保持不变。直接核验 ID25：正式/无限伤害NULL，进度1–1，旧世/泰坦/周年1–3；ID35正式/无限NULL，进度1–2，旧世/泰坦/周年3–5。ID25主手、ID35双手，零售两者绑定2装备后绑定，其余五版绑定0不显示；ID1117 按源保留1–0、不显示有效伤害及DPS。

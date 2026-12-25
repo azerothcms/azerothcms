@@ -99,3 +99,7 @@ GET /api/items?q=25&page=1&pageSize=20
 ## v0.9 规范网站 URL
 
 网站页面链接使用产品路径，如 /classic/items、/classic/items/25；现有 HTTP JSON API 仍使用 /api/items?product=wow_classic 与 /api/items/25?product=wow_classic 保持向后兼容。筛选、分页、runId、异常状态语义不变。
+
+## v0.10 装备详情兼容扩展
+
+详情已发布记录新增 inventoryTypeName（nullable），details 保持原字段并增加 bonding、bindingName、damageType、damageRanges。damageRanges 为五对 min/max（每端可空），无直接源全部空时返回 null；合法原始逆序及单端缺失不会修正，页面不以此推算伤害。列表原 API 不额外查询新增详情；既有 product/runId 等语义与错误码不变。

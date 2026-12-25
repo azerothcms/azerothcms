@@ -2,8 +2,10 @@ import { and, asc, eq, sql } from "drizzle-orm"
 import type { MySql2Database } from "drizzle-orm/mysql2"
 import {
   builds,
+  itemBindTypes,
   itemClasses,
   itemDetails,
+  itemInventoryTypes,
   itemLocales,
   itemQualities,
   items,
@@ -27,12 +29,23 @@ const itemListFields = {
 const itemDetailFields = {
   ...itemListFields,
   inventoryType: items.inventoryType,
+  inventoryTypeName: itemInventoryTypes.name,
 }
 
-export type ItemDetails = Omit<
+type RawItemDetails = Omit<
   typeof itemDetails.$inferSelect,
   "runId" | "locale" | "itemId"
 >
+
+export type DamageRange = { min: number | null; max: number | null }
+
+export type ItemDetails = Omit<
+  RawItemDetails,
+  `minDamage${number}` | `maxDamage${number}`
+> & {
+  bindingName: string | null
+  damageRanges: DamageRange[] | null
+}
 
 // Include a non-null key in the nested selection, so an all-null detail row
 // is still distinguishable from an absent sidecar row after the left join.
@@ -47,14 +60,56 @@ const detailProjection = {
   maxDurability: itemDetails.maxDurability,
   itemDelay: itemDetails.itemDelay,
   description: itemDetails.description,
+  bonding: itemDetails.bonding,
+  damageType: itemDetails.damageType,
+  bindingName: itemBindTypes.name,
+  minDamage0: itemDetails.minDamage0,
+  maxDamage0: itemDetails.maxDamage0,
+  minDamage1: itemDetails.minDamage1,
+  maxDamage1: itemDetails.maxDamage1,
+  minDamage2: itemDetails.minDamage2,
+  maxDamage2: itemDetails.maxDamage2,
+  minDamage3: itemDetails.minDamage3,
+  maxDamage3: itemDetails.maxDamage3,
+  minDamage4: itemDetails.minDamage4,
+  maxDamage4: itemDetails.maxDamage4,
 }
 
 function detailValues(
-  row: (ItemDetails & { itemId: number }) | null
+  row:
+    | (RawItemDetails & { itemId: number | null; bindingName: string | null })
+    | null
 ): ItemDetails | null {
-  if (!row) return null
-  const { itemId, ...values } = row
-  return values
+  if (!row || row.itemId === null) return null
+  const {
+    itemId,
+    minDamage0,
+    maxDamage0,
+    minDamage1,
+    maxDamage1,
+    minDamage2,
+    maxDamage2,
+    minDamage3,
+    maxDamage3,
+    minDamage4,
+    maxDamage4,
+    ...values
+  } = row
+  const damageRanges: DamageRange[] = [
+    { min: minDamage0, max: maxDamage0 },
+    { min: minDamage1, max: maxDamage1 },
+    { min: minDamage2, max: maxDamage2 },
+    { min: minDamage3, max: maxDamage3 },
+    { min: minDamage4, max: maxDamage4 },
+  ]
+  return {
+    ...values,
+    damageRanges: damageRanges.some(
+      ({ min, max }) => min !== null || max !== null
+    )
+      ? damageRanges
+      : null,
+  }
 }
 
 function detailCondition(locale: string) {
@@ -119,6 +174,22 @@ export async function findPublishedItem(
     .leftJoin(itemSubclasses, labels.subclasses)
     .leftJoin(itemQualities, labels.qualities)
     .leftJoin(itemDetails, detailCondition(locale))
+    .leftJoin(
+      itemInventoryTypes,
+      and(
+        eq(itemInventoryTypes.runId, items.runId),
+        eq(itemInventoryTypes.locale, locale),
+        eq(itemInventoryTypes.inventoryType, items.inventoryType)
+      )
+    )
+    .leftJoin(
+      itemBindTypes,
+      and(
+        eq(itemBindTypes.runId, items.runId),
+        eq(itemBindTypes.locale, locale),
+        eq(itemBindTypes.bonding, itemDetails.bonding)
+      )
+    )
     .where(
       and(
         eq(releases.product, product),
@@ -268,6 +339,22 @@ export async function findReleaseItem(
     .leftJoin(itemSubclasses, labels.subclasses)
     .leftJoin(itemQualities, labels.qualities)
     .leftJoin(itemDetails, detailCondition(locale))
+    .leftJoin(
+      itemInventoryTypes,
+      and(
+        eq(itemInventoryTypes.runId, items.runId),
+        eq(itemInventoryTypes.locale, locale),
+        eq(itemInventoryTypes.inventoryType, items.inventoryType)
+      )
+    )
+    .leftJoin(
+      itemBindTypes,
+      and(
+        eq(itemBindTypes.runId, items.runId),
+        eq(itemBindTypes.locale, locale),
+        eq(itemBindTypes.bonding, itemDetails.bonding)
+      )
+    )
     .where(and(eq(items.runId, runId), eq(items.itemId, id)))
     .limit(1)
   return row ? { ...row, details: detailValues(row.details) } : undefined

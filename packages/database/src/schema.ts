@@ -153,6 +153,42 @@ export const itemQualities = mysqlTable(
   ]
 )
 
+export const itemInventoryTypes = mysqlTable(
+  "game_item_inventory_types",
+  {
+    runId: uint("run_id").notNull(),
+    locale: locale(),
+    inventoryType: uint("inventory_type").notNull(),
+    name: varchar("name", { length: 255 }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.locale, t.inventoryType] }),
+    foreignKey({
+      name: "inventory_type_run_locale",
+      columns: [t.runId, t.locale],
+      foreignColumns: [runs.id, runs.locale],
+    }),
+  ]
+)
+
+export const itemBindTypes = mysqlTable(
+  "game_item_bind_types",
+  {
+    runId: uint("run_id").notNull(),
+    locale: locale(),
+    bonding: uint("bonding").notNull(),
+    name: varchar("name", { length: 255 }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.locale, t.bonding] }),
+    foreignKey({
+      name: "bind_type_run_locale",
+      columns: [t.runId, t.locale],
+      foreignColumns: [runs.id, runs.locale],
+    }),
+  ]
+)
+
 // Optional ItemSparse detail data follows the same pinned item and locale.
 export const itemDetails = mysqlTable(
   "game_item_details",
@@ -169,6 +205,18 @@ export const itemDetails = mysqlTable(
     maxDurability: uint("max_durability"),
     itemDelay: uint("item_delay"),
     description: text("description"),
+    bonding: uint("bonding"),
+    damageType: uint("damage_type"),
+    minDamage0: uint("min_damage_0"),
+    maxDamage0: uint("max_damage_0"),
+    minDamage1: uint("min_damage_1"),
+    maxDamage1: uint("max_damage_1"),
+    minDamage2: uint("min_damage_2"),
+    maxDamage2: uint("max_damage_2"),
+    minDamage3: uint("min_damage_3"),
+    maxDamage3: uint("max_damage_3"),
+    minDamage4: uint("min_damage_4"),
+    maxDamage4: uint("max_damage_4"),
   },
   (t) => [
     primaryKey({ columns: [t.runId, t.locale, t.itemId] }),

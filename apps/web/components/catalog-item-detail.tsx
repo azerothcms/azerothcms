@@ -8,6 +8,8 @@ import {
 } from "@workspace/ui/components/alert"
 import { Badge } from "@workspace/ui/components/badge"
 import { buttonVariants } from "@workspace/ui/components/button"
+import { Separator } from "@workspace/ui/components/separator"
+import { cn } from "@workspace/ui/lib/utils"
 import {
   Card,
   CardContent,
@@ -23,17 +25,19 @@ import {
   EmptyTitle,
 } from "@workspace/ui/components/empty"
 import { ItemIcon } from "@/components/item-icon"
-import { ItemExtendedDetails } from "@/components/item-extended-details"
+import {
+  ItemExtendedDetails,
+  ItemTradeDetails,
+} from "@/components/item-extended-details"
 import { VersionChangedAlert } from "@/components/item-list-navigation"
 import { getItem, getReleases } from "@/lib/game-data"
 import { itemListHref, parseItemId, parseItemList } from "@/lib/item-query"
+import {
+  labelValue,
+  qualityTextClass,
+  rawNumber,
+} from "@/lib/item-presentation"
 import type { PageSearchParams } from "@/lib/product-query"
-
-function labelValue(name: string | null, id: number | null) {
-  return name !== null && id !== null
-    ? `${name}（ID ${id}）`
-    : (name ?? id ?? "未知")
-}
 
 export async function CatalogItemDetail({
   product,
@@ -118,57 +122,111 @@ export async function CatalogItemDetail({
           </EmptyHeader>
         </Empty>
       ) : (
-        <>
-          <div className="flex flex-col gap-2">
-            <div>
-              <Badge data-product={result.release.product} variant="outline">
-                {PRODUCTS[result.release.product]} · {result.release.version} ·{" "}
-                {result.release.locale}
-              </Badge>
-            </div>
-            <div className="flex min-w-0 items-start gap-4">
-              <ItemIcon
-                version={result.release.version}
-                fileDataId={item.iconFileDataId}
-                name={item.name ?? `物品 #${item.id}`}
-              />
-              <div className="flex min-w-0 flex-col gap-2">
-                <h1 className="text-3xl font-semibold tracking-tight break-words">
-                  {item.name ?? `物品 #${item.id}`}
-                </h1>
-                <p className="text-muted-foreground">ID {item.id}</p>
-              </div>
-            </div>
-          </div>
-          <Card>
-            <CardHeader>
-              <CardTitle>物品属性</CardTitle>
-              <CardDescription>
-                当前已发布游戏数据中的原始字段及可用名称
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {[
-                  ["物品 ID", item.id],
-                  ["品质 ID", labelValue(item.qualityName, item.qualityId)],
-                  ["基础物品等级", item.baseItemLevel],
-                  ["类别 ID", labelValue(item.className, item.classId)],
-                  ["子类别 ID", labelValue(item.subclassName, item.subclassId)],
-                  ["装备栏位 ID", item.inventoryType],
-                ].map(([label, value]) => (
-                  <div key={label} className="flex min-w-0 flex-col gap-1">
-                    <dt className="text-sm text-muted-foreground">{label}</dt>
-                    <dd className="font-medium break-words tabular-nums">
-                      {value ?? "未知"}
-                    </dd>
+        <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <div className="flex min-w-0 flex-col gap-6">
+            <Card>
+              <CardHeader>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge
+                    data-product={result.release.product}
+                    variant="outline"
+                  >
+                    {PRODUCTS[result.release.product]} ·{" "}
+                    {result.release.version} · {result.release.locale}
+                  </Badge>
+                  <Badge variant="secondary">
+                    品质 ID {labelValue(item.qualityName, item.qualityId)}
+                  </Badge>
+                </div>
+                <div className="flex min-w-0 items-start gap-4">
+                  <ItemIcon
+                    version={result.release.version}
+                    fileDataId={item.iconFileDataId}
+                    name={item.name ?? `物品 #${item.id}`}
+                  />
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <h1
+                      data-item-quality={item.qualityId ?? "unknown"}
+                      className={cn(
+                        "text-2xl font-semibold tracking-tight break-words sm:text-3xl",
+                        qualityTextClass(item.qualityId)
+                      )}
+                    >
+                      {item.name ?? `物品 #${item.id}`}
+                    </h1>
+                    <p className="text-muted-foreground">
+                      基础物品等级 {rawNumber(item.baseItemLevel)}
+                    </p>
                   </div>
-                ))}
-              </dl>
-            </CardContent>
-          </Card>
-          <ItemExtendedDetails details={item.details} />
-        </>
+                </div>
+              </CardHeader>
+              <CardContent className="flex min-w-0 flex-col gap-4">
+                <dl className="grid gap-4 sm:grid-cols-2">
+                  {[
+                    ["类别 ID", labelValue(item.className, item.classId)],
+                    [
+                      "子类别 ID",
+                      labelValue(item.subclassName, item.subclassId),
+                    ],
+                    [
+                      "装备部位",
+                      labelValue(item.inventoryTypeName, item.inventoryType),
+                    ],
+                  ].map(([label, value]) => (
+                    <div key={label} className="flex min-w-0 flex-col gap-1">
+                      <dt className="text-sm text-muted-foreground">{label}</dt>
+                      <dd className="font-medium break-words tabular-nums">
+                        {value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <Separator />
+                <ItemExtendedDetails details={item.details} />
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle>获得方式</CardTitle>
+                <CardDescription>
+                  当前版本尚未收录经验证的掉落、任务或商人获取数据。
+                </CardDescription>
+              </CardHeader>
+            </Card>
+          </div>
+          <aside
+            aria-label="物品基础信息与交易"
+            className="flex min-w-0 flex-col gap-6"
+          >
+            <Card>
+              <CardHeader>
+                <CardTitle>基础信息</CardTitle>
+                <CardDescription>
+                  当前公开的游戏数据版本与发布批次。
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <dl className="flex flex-col gap-4">
+                  {[
+                    ["物品 ID", item.id],
+                    ["产品", PRODUCTS[result.release.product]],
+                    ["游戏版本", result.release.version],
+                    ["发布批次", "#" + result.release.runId],
+                    ["语言", result.release.locale],
+                  ].map(([label, value]) => (
+                    <div key={label} className="flex min-w-0 flex-col gap-1">
+                      <dt className="text-sm text-muted-foreground">{label}</dt>
+                      <dd className="font-medium break-words tabular-nums">
+                        {value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </CardContent>
+            </Card>
+            <ItemTradeDetails details={item.details} />
+          </aside>
+        </div>
       )}
     </div>
   )

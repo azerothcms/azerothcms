@@ -10,6 +10,46 @@ type Row = Record<string, string>
 type ClassLabel = { classId: number; name: string }
 type SubclassLabel = ClassLabel & { subclassId: number }
 type QualityLabel = { qualityId: number; name: string }
+type InventoryTypeLabel = { inventoryType: number; name: string }
+type BindTypeLabel = { bonding: number; name: string }
+
+// Explicit client enum-to-GlobalStrings keys, not inferred from enum spelling.
+const inventoryTags = [
+  "HEAD",
+  "NECK",
+  "SHOULDER",
+  "BODY",
+  "CHEST",
+  "WAIST",
+  "LEGS",
+  "FEET",
+  "WRIST",
+  "HAND",
+  "FINGER",
+  "TRINKET",
+  "WEAPON",
+  "SHIELD",
+  "RANGED",
+  "CLOAK",
+  "2HWEAPON",
+  "BAG",
+  "TABARD",
+  "ROBE",
+  "WEAPONMAINHAND",
+  "WEAPONOFFHAND",
+  "HOLDABLE",
+  "AMMO",
+  "THROWN",
+  "RANGEDRIGHT",
+  "QUIVER",
+  "RELIC",
+].map((suffix) => "INVTYPE_" + suffix)
+const bindTags = [
+  "ITEM_BIND_ON_PICKUP",
+  "ITEM_BIND_ON_EQUIP",
+  "ITEM_BIND_ON_USE",
+  "ITEM_BIND_QUEST",
+]
 
 const fields: Record<LabelTable, string[]> = {
   ItemClass: ["ClassID", "ClassName_lang"],
@@ -68,6 +108,8 @@ export async function collectLabels(source: LabelSource) {
   const classes = new Map<number, ClassLabel>()
   const subclasses = new Map<string, SubclassLabel>()
   const qualities = new Map<number, QualityLabel>()
+  const inventoryTypes = new Map<number, InventoryTypeLabel>()
+  const bindTypes = new Map<number, BindTypeLabel>()
   await read(source, "ItemClass", (row) => {
     const classId = id(row.ClassID, "ClassID")
     put(
@@ -98,20 +140,42 @@ export async function collectLabels(source: LabelSource) {
     )
   })
   await read(source, "GlobalStrings", (row) => {
-    // Only the exact documented item quality tags are eligible; unrelated UI strings are ignored.
-    const match = /^ITEM_QUALITY([0-8])_DESC$/.exec(row.BaseTag ?? "")
-    if (!match) return
-    const qualityId = Number(match[1])
-    put(
-      qualities,
-      qualityId,
-      { qualityId, name: name(row.TagText_lang, "TagText_lang") },
-      "GlobalStrings"
-    )
+    // Exact documented keys only: ignore unrelated and unverified UI strings.
+    const tag = row.BaseTag ?? ""
+    const match = /^ITEM_QUALITY([0-8])_DESC$/.exec(tag)
+    if (match) {
+      const qualityId = Number(match[1])
+      put(
+        qualities,
+        qualityId,
+        { qualityId, name: name(row.TagText_lang, "TagText_lang") },
+        "GlobalStrings"
+      )
+    }
+    const inventoryType = inventoryTags.indexOf(tag) + 1
+    if (inventoryType > 0)
+      put(
+        inventoryTypes,
+        inventoryType,
+        { inventoryType, name: name(row.TagText_lang, "TagText_lang") },
+        "GlobalStrings"
+      )
+    const bonding = bindTags.indexOf(tag) + 1
+    if (bonding > 0)
+      put(
+        bindTypes,
+        bonding,
+        { bonding, name: name(row.TagText_lang, "TagText_lang") },
+        "GlobalStrings"
+      )
   })
   if (!classes.size || !subclasses.size)
     throw new Error("Empty item class or subclass labels")
   if (qualities.size !== 9) throw new Error("Incomplete item quality labels")
+  if (inventoryTypes.size !== inventoryTags.length)
+    throw new Error("Incomplete item inventory type labels")
+  if (bindTypes.size !== bindTags.length)
+    throw new Error("Incomplete item bind type labels")
   return {
     classes: [...classes.values()].sort((a, b) => a.classId - b.classId),
     subclasses: [...subclasses.values()].sort(
@@ -120,5 +184,9 @@ export async function collectLabels(source: LabelSource) {
     qualities: [...qualities.values()].sort(
       (a, b) => a.qualityId - b.qualityId
     ),
+    inventoryTypes: [...inventoryTypes.values()].sort(
+      (a, b) => a.inventoryType - b.inventoryType
+    ),
+    bindTypes: [...bindTypes.values()].sort((a, b) => a.bonding - b.bonding),
   }
 }

@@ -211,7 +211,7 @@ async function publishedRun(
 
 // Refresh only the dictionary sidecar for a published immutable item run.
 // Downloads and parsing finish before the transaction; a failed refresh keeps
-// all three previous dictionaries intact and never changes a release pointer.
+// all five previous dictionaries intact and never changes a release pointer.
 export async function syncLabels(
   conn: PoolConnection,
   source: (table: LabelTable, version: string) => ReturnType<LabelSource>,
@@ -255,6 +255,19 @@ export async function syncLabels(
             columns: "quality_id,name",
             rows: labels.qualities.map((row) => [row.qualityId, row.name]),
           },
+          {
+            table: "game_item_inventory_types",
+            columns: "inventory_type,name",
+            rows: labels.inventoryTypes.map((row) => [
+              row.inventoryType,
+              row.name,
+            ]),
+          },
+          {
+            table: "game_item_bind_types",
+            columns: "bonding,name",
+            rows: labels.bindTypes.map((row) => [row.bonding, row.name]),
+          },
         ]
         for (const { table, columns, rows } of groups) {
           await conn.execute(
@@ -283,6 +296,8 @@ export async function syncLabels(
           classes: labels.classes.length,
           subclasses: labels.subclasses.length,
           qualities: labels.qualities.length,
+          inventoryTypes: labels.inventoryTypes.length,
+          bindTypes: labels.bindTypes.length,
         }
       } catch (error) {
         await conn.rollback()
@@ -376,6 +391,10 @@ export async function syncDetails(
                 row.maxDurability,
                 row.itemDelay,
                 row.description,
+                row.bonding,
+                row.damageType,
+                ...row.minDamage,
+                ...row.maxDamage,
               ])
             }
             if (values.length) {
@@ -383,7 +402,7 @@ export async function syncDetails(
                 .map((row) => "(" + row.map(() => "?").join(",") + ")")
                 .join(",")
               await conn.execute(
-                "INSERT INTO game_item_details(run_id,locale,item_id,required_level,stackable,max_count,buy_price,sell_price,vendor_stack_count,max_durability,item_delay,description) VALUES " +
+                "INSERT INTO game_item_details(run_id,locale,item_id,required_level,stackable,max_count,buy_price,sell_price,vendor_stack_count,max_durability,item_delay,description,bonding,damage_type,min_damage_0,min_damage_1,min_damage_2,min_damage_3,min_damage_4,max_damage_0,max_damage_1,max_damage_2,max_damage_3,max_damage_4) VALUES " +
                   placeholders,
                 values.flat()
               )

@@ -19,7 +19,17 @@ export type DetailRow = {
   maxDurability: number | null
   itemDelay: number | null
   description: string | null
+  bonding: number | null
+  damageType: number | null
+  minDamage: (number | null)[]
+  maxDamage: (number | null)[]
 }
+
+const damageIndices = [0, 1, 2, 3, 4]
+const damageFields = [
+  ...damageIndices.map((i) => "MinDamage_" + i),
+  ...damageIndices.map((i) => "MaxDamage_" + i),
+]
 
 const fields = [
   "ID",
@@ -36,6 +46,9 @@ const fields = [
   "MaxDurability",
   "ItemDelay",
   "Description_lang",
+  "Bonding",
+  "DamageType",
+  ...damageFields,
 ]
 
 function numeric(row: CsvRow, key: string, min: number, max: number) {
@@ -64,6 +77,14 @@ function detailRow(row: CsvRow, id: number): DetailRow {
       Buffer.byteLength(description, "utf8") > 16 * 1024)
   )
     throw new Error("Invalid Description_lang for ID " + id)
+  const minDamage = damageIndices.map((i) =>
+    numeric(row, "MinDamage_" + i, 0, 0xffff)
+  )
+  const maxDamage = damageIndices.map((i) =>
+    numeric(row, "MaxDamage_" + i, 0, 0xffff)
+  )
+  // Preserve source anomalies (e.g. classic build 5.5.4.71317 ID 1117
+  // has min=1/max=0). Consumers must suppress invalid ranges, not repair them.
   return {
     id,
     name,
@@ -79,6 +100,10 @@ function detailRow(row: CsvRow, id: number): DetailRow {
     maxDurability: numeric(row, "MaxDurability", 0, 0xffffffff),
     itemDelay: numeric(row, "ItemDelay", 0, 0xffff),
     description,
+    bonding: numeric(row, "Bonding", 0, 0xff),
+    damageType: numeric(row, "DamageType", 0, 0xff),
+    minDamage,
+    maxDamage,
   }
 }
 
@@ -114,6 +139,11 @@ export async function collectDetails(
         if (count > 1 || (!count && (key === "ID" || key === "Display_lang")))
           throw new Error("Invalid ItemSparse header: " + key)
       }
+      const damageColumns = damageFields.filter((field) =>
+        headers.includes(field)
+      ).length
+      if (damageColumns !== 0 && damageColumns !== damageFields.length)
+        throw new Error("Incomplete ItemSparse damage columns")
       return headers.map((header) => (fields.includes(header) ? header : false))
     },
   })

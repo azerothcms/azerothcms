@@ -92,3 +92,9 @@ WHERE s.status = 'ready' AND r.product = 'wow' AND r.locale = 'zhCN' AND i.item_
 迁移只新增表及外键。同步与既有产品/语言锁一致；补充当前 ready 批次，不触碰其他批次、原物品、计数或发布指针。隔离测试包含旧迁移至新迁移、空值、整数边界、跨批次产品/语言、外键、幂等、事务回滚、发布竞争及原有搜索 API 回归。生产需独立备份、迁移、同步和人工批准。
 
 已通过随机隔离 schema 的 0000/0001→0002 增量迁移及重复迁移测试，9 张 InnoDB/utf8mb4 表。旧物品、标签与发布指针完整保留，详情空行与无行区分；数据库测试 7/7，同步测试 13/13。
+
+## v0.10 装备位置、绑定与直接基础伤害（开发计划）
+
+逐个核实六个真实版本后，新增 game_item_inventory_types（run_id,locale,inventory_type,name）与 game_item_bind_types（run_id,locale,bonding,name），联合主键及同批次-语言外键。扩展现有 game_item_details 的 bonding、damage_type（源 u8）及 min_damage_0..4、max_damage_0..4（源 u16），全部可空；旧记录新增字段 NULL，不填伪造值。四种提供直接伤害数组的产品按源保存五对值，Retail/Forever 缺少列则 NULL。零有效，任何未知绑定值保留原始 ID。列表 API 不增字段；详情附加 inventoryTypeName nullable、details.bindingName nullable、bonding、damageType 与 damageRanges（五个 min/max nullable 对，完全无源时 null），保留之前全部字段、版本隔离与无 sidecar 情况。新增迁移须先隔离验收，再本机回填；生产独立备份、明确批准，旧版可继续读取添加型 schema。
+
+0003 隔离迁移与重复执行已通过，旧九张表和发布指针不变，新增两表与十二字段；数据库8/8、同步16/16合计24项回归通过。本机六个已发布批次均回填完成，明细385494条，原三张字典860条、新装备位置168条、绑定24条。

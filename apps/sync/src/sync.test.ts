@@ -418,6 +418,55 @@ const classLabels =
   "ID,ClassName_lang,ClassID\n99,消耗品,0\n17,武器,2\n42,宝石,3\n"
 const subclassLabels =
   "DisplayName_lang,VerboseName_lang,ID,ClassID,SubClassID\nNewItem,,1,0,-1\n其他,,2,0,0\n斧,单手斧,3,2,0\n斧,双手斧,4,2,1\n"
+const inventorySuffixes = [
+  "HEAD",
+  "NECK",
+  "SHOULDER",
+  "BODY",
+  "CHEST",
+  "WAIST",
+  "LEGS",
+  "FEET",
+  "WRIST",
+  "HAND",
+  "FINGER",
+  "TRINKET",
+  "WEAPON",
+  "SHIELD",
+  "RANGED",
+  "CLOAK",
+  "2HWEAPON",
+  "BAG",
+  "TABARD",
+  "ROBE",
+  "WEAPONMAINHAND",
+  "WEAPONOFFHAND",
+  "HOLDABLE",
+  "AMMO",
+  "THROWN",
+  "RANGEDRIGHT",
+  "QUIVER",
+  "RELIC",
+]
+const bindingTags = [
+  "ITEM_BIND_ON_PICKUP",
+  "ITEM_BIND_ON_EQUIP",
+  "ITEM_BIND_ON_USE",
+  "ITEM_BIND_QUEST",
+]
+const bindingNames = ["拾取后绑定", "装备后绑定", "使用后绑定", "任务物品"]
+const extraLabels =
+  inventorySuffixes
+    .map(
+      (suffix, i) =>
+        i + 100 + ",INVTYPE_" + suffix + ",slotLabel-" + (i + 1) + ",1\n"
+    )
+    .join("") +
+  bindingTags
+    .map((tag, i) => i + 200 + "," + tag + "," + bindingNames[i] + ",1\n")
+    .join("") +
+  "300,INVTYPE_WEAPONMAINHAND_PET,ignored,1\n301,INVTYPE_HANDS,ignored,1\n302,ITEM_SOULBOUND,ignored,1\n"
+
 const qualityLabels =
   "ID,BaseTag,TagText_lang,Flags\n" +
   Array.from(
@@ -426,13 +475,15 @@ const qualityLabels =
   ).join("") +
   "10,ITEM_QUALITY1_DESC_EXTRA,错误,1\n11,ITEM_QUALITY10_DESC,忽略,1\n12,COLORBLIND_ITEM_QUALITY,无关,1\n"
 
+const globalLabels = qualityLabels + extraLabels
+
 function labelSource(
   overrides: Partial<Record<LabelTable, string>> = {}
 ): LabelSource {
   const csv = {
     ItemClass: classLabels,
     ItemSubClass: subclassLabels,
-    GlobalStrings: qualityLabels,
+    GlobalStrings: globalLabels,
     ...overrides,
   }
   return async function* (table) {
@@ -460,6 +511,29 @@ test("label parser uses game IDs, composite subclasses, sentinel and exact quali
       qualityId,
       name: `品质${qualityId}`,
     }))
+  )
+  assert.deepEqual(
+    labels.inventoryTypes,
+    inventorySuffixes.map((_, i) => ({
+      inventoryType: i + 1,
+      name: "slotLabel-" + (i + 1),
+    }))
+  )
+  assert.deepEqual(
+    labels.bindTypes,
+    bindingNames.map((name, i) => ({ bonding: i + 1, name }))
+  )
+  const localized = await collectLabels(
+    labelSource({
+      GlobalStrings: globalLabels.replace(
+        "INVTYPE_FEET,slotLabel-8",
+        "INVTYPE_FEET,脚部"
+      ),
+    })
+  )
+  assert.equal(
+    localized.inventoryTypes.find((row) => row.inventoryType === 8)?.name,
+    "脚部"
   )
   const classic = await collectLabels(
     labelSource({ ItemClass: classLabels.replace("宝石", "Jewelry(OBSOLETE)") })
@@ -511,12 +585,12 @@ test("label parser rejects duplicate headers and keys, invalid names and incompl
       /Empty item class or subclass/,
     ],
     [
-      { GlobalStrings: qualityLabels + "13,ITEM_QUALITY0_DESC,重复,1\n" },
+      { GlobalStrings: globalLabels + "13,ITEM_QUALITY0_DESC,重复,1\n" },
       /Duplicate GlobalStrings/,
     ],
     [
       {
-        GlobalStrings: qualityLabels.replace(
+        GlobalStrings: globalLabels.replace(
           "ITEM_QUALITY0_DESC,",
           "ITEM_QUALITY0_DESC_EXTRA,"
         ),
@@ -524,10 +598,44 @@ test("label parser rejects duplicate headers and keys, invalid names and incompl
       /Incomplete item quality/,
     ],
     [
-      { GlobalStrings: qualityLabels.replace("品质0", " ") },
+      { GlobalStrings: globalLabels.replace("品质0", " ") },
       /Invalid TagText_lang/,
     ],
   ]
+  invalid.push(
+    [
+      {
+        GlobalStrings: globalLabels.replace("INVTYPE_HAND,", "INVTYPE_HANDS,"),
+      },
+      /Incomplete item inventory/,
+    ],
+    [
+      {
+        GlobalStrings: globalLabels.replace(
+          "ITEM_BIND_ON_USE,",
+          "ITEM_BIND_ON_USE_EXTRA,"
+        ),
+      },
+      /Incomplete item bind/,
+    ],
+    [
+      { GlobalStrings: globalLabels + "400,INVTYPE_HEAD,duplicate,1\n" },
+      /Duplicate GlobalStrings/,
+    ],
+    [
+      { GlobalStrings: globalLabels + "400,ITEM_BIND_QUEST,duplicate,1\n" },
+      /Duplicate GlobalStrings/,
+    ],
+    [
+      {
+        GlobalStrings: globalLabels.replace(
+          "INVTYPE_FEET,slotLabel-8",
+          "INVTYPE_FEET, "
+        ),
+      },
+      /Invalid TagText_lang/,
+    ]
+  )
   for (const [override, reason] of invalid)
     await assert.rejects(collectLabels(labelSource(override)), reason)
 })
@@ -547,6 +655,8 @@ test("isolated label sync pins product and build, replaces atomically and rolls 
         "game_item_classes",
         "game_item_subclasses",
         "game_item_qualities",
+        "game_item_inventory_types",
+        "game_item_bind_types",
       ]) {
         await conn.query(`CREATE TEMPORARY TABLE tmp_${table} LIKE ${table}`)
         await conn.query(`ALTER TABLE tmp_${table} RENAME TO ${table}`)
@@ -569,6 +679,12 @@ test("isolated label sync pins product and build, replaces atomically and rolls 
       await conn.query(
         "INSERT INTO game_item_qualities VALUES (401,'zhCN',0,'旧品质'),(402,'zhCN',0,'其他产品品质')"
       )
+      await conn.query(
+        "INSERT INTO game_item_inventory_types VALUES (401,'zhCN',1,'old-slot'),(402,'zhCN',1,'other-slot'),(403,'zhCN',1,'old-run-slot')"
+      )
+      await conn.query(
+        "INSERT INTO game_item_bind_types VALUES (401,'zhCN',2,'old-binding'),(402,'zhCN',2,'other-binding'),(403,'zhCN',2,'old-run-binding')"
+      )
       const download = labelSource()
       const requested: [LabelTable, string][] = []
       const result = await syncLabels(conn, async function* (table, version) {
@@ -590,6 +706,8 @@ test("isolated label sync pins product and build, replaces atomically and rolls 
         classes: 3,
         subclasses: 3,
         qualities: 9,
+        inventoryTypes: 28,
+        bindTypes: 4,
       })
       assert.deepEqual(requested, [
         ["ItemClass", "1.0.0.1"],
@@ -606,9 +724,46 @@ test("isolated label sync pins product and build, replaces atomically and rolls 
         const [qualities] = await conn.query<RowDataPacket[]>(
           "SELECT run_id,locale,quality_id,name FROM game_item_qualities ORDER BY run_id,locale,quality_id"
         )
-        return { classes, subclasses, qualities }
+        const [inventoryTypes] = await conn.query<RowDataPacket[]>(
+          "SELECT run_id,locale,inventory_type,name FROM game_item_inventory_types ORDER BY run_id,locale,inventory_type"
+        )
+        const [bindTypes] = await conn.query<RowDataPacket[]>(
+          "SELECT run_id,locale,bonding,name FROM game_item_bind_types ORDER BY run_id,locale,bonding"
+        )
+        return { classes, subclasses, qualities, inventoryTypes, bindTypes }
       }
       const ready = await snapshot()
+      assert.equal(
+        ready.inventoryTypes.filter((r) => r.run_id === 401).length,
+        28
+      )
+      assert.equal(ready.bindTypes.filter((r) => r.run_id === 401).length, 4)
+      assert.equal(
+        ready.inventoryTypes.find(
+          (r) => r.run_id === 401 && r.inventory_type === 21
+        )?.name,
+        "slotLabel-21"
+      )
+      assert.equal(
+        ready.bindTypes.find((r) => r.run_id === 401 && r.bonding === 2)?.name,
+        "装备后绑定"
+      )
+      assert.equal(
+        ready.inventoryTypes.find((r) => r.run_id === 402)?.name,
+        "other-slot"
+      )
+      assert.equal(
+        ready.bindTypes.find((r) => r.run_id === 402)?.name,
+        "other-binding"
+      )
+      assert.equal(
+        ready.inventoryTypes.find((r) => r.run_id === 403)?.name,
+        "old-run-slot"
+      )
+      assert.equal(
+        ready.bindTypes.find((r) => r.run_id === 403)?.name,
+        "old-run-binding"
+      )
       assert.equal(
         ready.classes.find((r) => r.run_id === 401 && r.class_id === 0)?.name,
         "消耗品"
@@ -637,13 +792,13 @@ test("isolated label sync pins product and build, replaces atomically and rolls 
         /Invalid ClassName_lang/
       )
       assert.deepEqual(await snapshot(), ready)
-      // Inject a failure only after actual temporary-table class/subclass writes.
+      // Inject a failure after writes to the first four temporary dictionaries.
       const original = conn.execute.bind(conn)
       const fault = t.mock.method(
         conn,
         "execute",
         async (sql: string, values?: (string | number)[]) => {
-          if (sql.startsWith("INSERT INTO game_item_qualities"))
+          if (sql.startsWith("INSERT INTO game_item_bind_types"))
             throw new Error("Forced label write failure")
           return original(sql, values)
         }
@@ -653,6 +808,10 @@ test("isolated label sync pins product and build, replaces atomically and rolls 
           syncLabels(
             conn,
             labelSource({
+              GlobalStrings: globalLabels.replace(
+                "INVTYPE_HEAD,slotLabel-1",
+                "INVTYPE_HEAD,changed-head"
+              ),
               ItemClass: classLabels.replace("消耗品", "更改"),
               ItemSubClass: subclassLabels.replace("其他", "更改子类"),
             })
@@ -696,6 +855,10 @@ test("isolated label sync pins product and build, replaces atomically and rolls 
   }
 })
 
+const damageKeys = [
+  ...Array.from({ length: 5 }, (_, i) => "MinDamage_" + i),
+  ...Array.from({ length: 5 }, (_, i) => "MaxDamage_" + i),
+]
 const detailHeaders = [
   "ID",
   "Display_lang",
@@ -711,6 +874,9 @@ const detailHeaders = [
   "MaxDurability",
   "ItemDelay",
   "Description_lang",
+  "Bonding",
+  "DamageType",
+  ...damageKeys,
 ]
 const detail25 = {
   ID: "25",
@@ -727,6 +893,18 @@ const detail25 = {
   MaxDurability: "",
   ItemDelay: "2600",
   Description_lang: "",
+  Bonding: "2",
+  DamageType: "0",
+  MinDamage_0: "1",
+  MinDamage_1: "0",
+  MinDamage_2: "0",
+  MinDamage_3: "0",
+  MinDamage_4: "0",
+  MaxDamage_0: "3",
+  MaxDamage_1: "0",
+  MaxDamage_2: "0",
+  MaxDamage_3: "0",
+  MaxDamage_4: "0",
 }
 const detail35 = {
   ...detail25,
@@ -742,6 +920,7 @@ const detail35 = {
   SellPrice: "0",
   VendorStackCount: "",
   ItemDelay: "0",
+  Bonding: "0",
   Description_lang: '测试说明,第二行\n带"引号"',
 }
 const unmatchedDetail = { ID: "37", Display_lang: "" }
@@ -801,6 +980,10 @@ test("detail parser preserves signed values, unsigned bounds, missing and empty 
     maxDurability: null,
     itemDelay: 2600,
     description: "",
+    bonding: 2,
+    damageType: 0,
+    minDamage: [1, 0, 0, 0, 0],
+    maxDamage: [3, 0, 0, 0, 0],
   })
   assert.deepEqual(rows[1], {
     id: 35,
@@ -817,6 +1000,10 @@ test("detail parser preserves signed values, unsigned bounds, missing and empty 
     maxDurability: 20,
     itemDelay: 65535,
     description: detail35.Description_lang,
+    bonding: 0,
+    damageType: 0,
+    minDamage: [1, 0, 0, 0, 0],
+    maxDamage: [3, 0, 0, 0, 0],
   })
   assert.equal(rows[2]?.name, "")
   const minimal: DetailRow[] = []
@@ -842,7 +1029,100 @@ test("detail parser preserves signed values, unsigned bounds, missing and empty 
     maxDurability: null,
     itemDelay: null,
     description: null,
+    bonding: null,
+    damageType: null,
+    minDamage: [null, null, null, null, null],
+    maxDamage: [null, null, null, null, null],
   })
+})
+
+test("direct damage preserves raw u16 pairs, absent group and null distinct from zero", async () => {
+  const rows: DetailRow[] = []
+  await collectDetails(
+    detailBytes([
+      {
+        ...detail25,
+        Bonding: "255",
+        DamageType: "255",
+        MinDamage_0: "65535",
+        MaxDamage_0: "65535",
+        MinDamage_1: "",
+        MaxDamage_1: "",
+      },
+    ]),
+    1,
+    async (batch) => {
+      rows.push(...batch)
+    }
+  )
+  assert.equal(rows[0]?.bonding, 255)
+  assert.equal(rows[0]?.damageType, 255)
+  assert.deepEqual(rows[0]?.minDamage, [65535, null, 0, 0, 0])
+  assert.deepEqual(rows[0]?.maxDamage, [65535, null, 0, 0, 0])
+  const absent: DetailRow[] = []
+  await collectDetails(
+    detailBytes(
+      [detail25],
+      detailHeaders.filter((h) => !damageKeys.includes(h))
+    ),
+    1,
+    async (batch) => {
+      absent.push(...batch)
+    }
+  )
+  assert.deepEqual(absent[0]?.minDamage, [null, null, null, null, null])
+  assert.deepEqual(absent[0]?.maxDamage, [null, null, null, null, null])
+  assert.equal(absent[0]?.damageType, 0)
+  await assert.rejects(
+    collectDetails(
+      detailBytes(
+        [detail25],
+        detailHeaders.filter((h) => h !== "MaxDamage_4")
+      ),
+      1,
+      async () => {}
+    ),
+    /Incomplete ItemSparse damage columns/
+  )
+  await assert.rejects(
+    collectDetails(
+      detailBytes([detail25], [...detailHeaders, "MinDamage_0"]),
+      1,
+      async () => {}
+    ),
+    /Invalid ItemSparse header/
+  )
+})
+
+test("direct damage keeps ID1117 reversed and one-sided raw values without fixing them", async () => {
+  const rows: DetailRow[] = []
+  await collectDetails(
+    detailBytes([
+      {
+        ...detail25,
+        ID: "1117",
+        Display_lang: "Monster - Item, Fishing Pole",
+        MinDamage_0: "1",
+        MaxDamage_0: "0",
+      },
+      {
+        ...detail35,
+        MinDamage_0: "",
+        MaxDamage_0: "7",
+        MinDamage_1: "5",
+        MaxDamage_1: "",
+      },
+    ]),
+    2,
+    async (batch) => {
+      rows.push(...batch)
+    }
+  )
+  assert.equal(rows[0]?.id, 1117)
+  assert.deepEqual(rows[0]?.minDamage, [1, 0, 0, 0, 0])
+  assert.deepEqual(rows[0]?.maxDamage, [0, 0, 0, 0, 0])
+  assert.deepEqual(rows[1]?.minDamage, [null, 5, 0, 0, 0])
+  assert.deepEqual(rows[1]?.maxDamage, [7, null, 0, 0, 0])
 })
 
 test("detail parser fails on count, duplicate IDs/headers, malformed UTF-8 and exact numeric bounds", async () => {
@@ -859,6 +1139,10 @@ test("detail parser fails on count, duplicate IDs/headers, malformed UTF-8 and e
     [{ MaxDurability: "1.5" }, /Invalid MaxDurability/],
     [{ ItemDelay: "65536" }, /Invalid ItemDelay/],
     [{ ItemDelay: "+1" }, /Invalid ItemDelay/],
+    [{ Bonding: "256" }, /Invalid Bonding/],
+    [{ DamageType: "-1" }, /Invalid DamageType/],
+    [{ MinDamage_0: "-1" }, /Invalid MinDamage_0/],
+    [{ MaxDamage_0: "65536" }, /Invalid MaxDamage_0/],
     [{ OverallQualityID: "-1" }, /Invalid OverallQualityID/],
     [{ Display_lang: "\uFFFD" }, /Invalid name/],
     [{ Description_lang: "文".repeat(5462) }, /Invalid Description_lang/],
@@ -1003,7 +1287,17 @@ test("isolated detail sync matches immutable published items, skips unmatched sp
       await conn.query(
         "INSERT INTO game_item_details(run_id,locale,item_id,buy_price,description) VALUES (401,'zhCN',25,777,'旧值'),(402,'zhCN',25,888,'其他产品'),(403,'zhCN',25,999,'其他批次')"
       )
-      const fixture = [detail25, detail35, unmatchedDetail]
+      const fixture = [
+        detail25,
+        {
+          ...detail35,
+          MinDamage_0: "1",
+          MaxDamage_0: "0",
+          MinDamage_1: "",
+          MaxDamage_1: "7",
+        },
+        unmatchedDetail,
+      ]
       const output = await syncDetails(conn, async function* (version) {
         assert.equal(version, "1.0.0.1")
         await assert.rejects(
@@ -1033,10 +1327,21 @@ test("isolated detail sync matches immutable published items, skips unmatched sp
       assert.equal(first?.buy_price, 18)
       assert.equal(first?.description, "")
       assert.equal(first?.max_durability, null)
+      assert.equal(first?.bonding, 2)
+      assert.equal(first?.damage_type, 0)
+      assert.equal(first?.min_damage_0, 1)
+      assert.equal(first?.max_damage_0, 3)
+      assert.equal(first?.min_damage_4, 0)
+      assert.equal(first?.max_damage_4, 0)
       const second = good.find((r) => r.run_id === 401 && r.item_id === 35)
       assert.equal(second?.required_level, -1)
       assert.equal(second?.stackable, -1)
       assert.equal(second?.buy_price, 0)
+      assert.equal(second?.bonding, 0)
+      assert.equal(second?.min_damage_0, 1)
+      assert.equal(second?.max_damage_0, 0)
+      assert.equal(second?.min_damage_1, null)
+      assert.equal(second?.max_damage_1, 7)
       assert.equal(second?.description, detail35.Description_lang)
       assert.equal(good.find((r) => r.run_id === 402)?.description, "其他产品")
       assert.equal(good.find((r) => r.run_id === 403)?.description, "其他批次")
@@ -1062,6 +1367,10 @@ test("isolated detail sync matches immutable published items, skips unmatched sp
         [
           [{ ...detail25, InventoryType: "0" }, detail35, unmatchedDetail],
           /identity changed/,
+        ],
+        [
+          [{ ...detail25, MinDamage_0: "65536" }, detail35, unmatchedDetail],
+          /Invalid MinDamage_0/,
         ],
         [
           [{ ...detail25, BuyPrice: "-1" }, detail35, unmatchedDetail],
@@ -1095,7 +1404,13 @@ test("isolated detail sync matches immutable published items, skips unmatched sp
         await assert.rejects(
           syncDetails(conn, () =>
             detailBytes([
-              { ...detail25, BuyPrice: "88" },
+              {
+                ...detail25,
+                BuyPrice: "88",
+                Bonding: "0",
+                MinDamage_0: "2",
+                MaxDamage_0: "5",
+              },
               detail35,
               unmatchedDetail,
             ])
@@ -1153,6 +1468,8 @@ test("isolated new live products ingest, publish, labels and details without cro
         "game_item_classes",
         "game_item_subclasses",
         "game_item_qualities",
+        "game_item_inventory_types",
+        "game_item_bind_types",
         "game_item_details",
       ]) {
         await conn.query(`CREATE TEMPORARY TABLE tmp_${table} LIKE ${table}`)

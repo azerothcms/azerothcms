@@ -1,8 +1,12 @@
 import assert from "node:assert/strict"
 import process from "node:process"
+import { readFileSync } from "node:fs"
 import { PRODUCTS } from "@workspace/database/products"
 
 const base = process.argv[2] ?? "http://127.0.0.1:3100"
+const version = JSON.parse(
+  readFileSync(new URL("../../../package.json", import.meta.url), "utf8")
+).version
 const slugs = {
   wow: "retail",
   wow_classic: "classic",
@@ -70,7 +74,7 @@ async function page(path, status = 200) {
   ) {
     assertCanonicalNavigation(html, path)
     assert.ok(
-      visible.includes("AzerothCMS v0.9.0"),
+      visible.includes("AzerothCMS v" + version),
       path + ": current footer version"
     )
   }
@@ -300,6 +304,18 @@ function assertItemDetail(detail, summary) {
     false,
     "list API remains unchanged"
   )
+  assert.equal(
+    Object.hasOwn(summary, "inventoryTypeName"),
+    false,
+    "list slot projection unchanged"
+  )
+  assert.ok(
+    detail.inventoryTypeName === null ||
+      (typeof detail.inventoryTypeName === "string" &&
+        detail.inventoryTypeName.trim().length > 0)
+  )
+  if (detail.inventoryType === null || detail.inventoryType === 0)
+    assert.equal(detail.inventoryTypeName, null)
   assertExtendedShape(detail.details)
   assertLabelFields(detail)
   assertLabelFields(summary)
@@ -772,6 +788,8 @@ function assertExtendedShape(details) {
     "vendorStackCount",
     "maxDurability",
     "itemDelay",
+    "bonding",
+    "damageType",
   ]) {
     assert.ok(
       details[field] === null || Number.isInteger(details[field]),
@@ -784,12 +802,30 @@ function assertExtendedShape(details) {
     "vendorStackCount",
     "maxDurability",
     "itemDelay",
+    "bonding",
+    "damageType",
   ]) {
     assert.ok(details[field] === null || details[field] >= 0, field)
   }
   assert.ok(
     details.description === null || typeof details.description === "string"
   )
+  assert.ok(
+    details.bindingName === null ||
+      (typeof details.bindingName === "string" &&
+        details.bindingName.trim().length > 0)
+  )
+  if (details.bonding === null || details.bonding === 0)
+    assert.equal(details.bindingName, null)
+  if (details.damageRanges !== null) {
+    assert.equal(details.damageRanges.length, 5)
+    for (const pair of details.damageRanges)
+      for (const value of [pair.min, pair.max])
+        assert.ok(
+          value === null ||
+            (Number.isInteger(value) && value >= 0 && value <= 65535)
+        )
+  }
 }
 
 const expectedId25 = {
@@ -833,6 +869,9 @@ for (const [product, sample] of readySamples) {
   }
   const detail = await page(detailPath(product, 25) + "?runId=" + runId)
   assertIconPresentation(detail, sample, product)
+  assertCombatPresentation(detail, sample, product)
+  if (version === readyVersions.get(product))
+    assertKnownCombat(sample, product, 25)
   const visible = decodeHtml(detail.visible)
   if (details === null) {
     assert.ok(detail.html.includes('data-item-details="not-ready"'))
@@ -846,7 +885,7 @@ for (const [product, sample] of readySamples) {
         value === null
           ? "未知"
           : unit === "copper"
-            ? value + " 铜币"
+            ? coinPresentation(value)
             : unit === "delay"
               ? value / 1000 + " 秒（" + value + " 毫秒）"
               : value < 0
@@ -946,17 +985,13 @@ for (const product of Object.keys(PRODUCTS)) {
   const html = await page(detailPath(product, 35) + "?runId=" + listing.runId)
   assert.equal(selectedProduct(html.html), product)
   assertIconPresentation(html, detail.item, product)
+  assertCombatPresentation(html, detail.item, product)
+  if (knownVersion) assertKnownCombat(detail.item, product, 35)
   if (details !== null) {
     const visible = decodeHtml(html.visible)
     for (const [label, value] of [
-      [
-        "基础购买价",
-        details.buyPrice === null ? "未知" : details.buyPrice + " 铜币",
-      ],
-      [
-        "基础出售价",
-        details.sellPrice === null ? "未知" : details.sellPrice + " 铜币",
-      ],
+      ["基础购买价", coinPresentation(details.buyPrice)],
+      ["基础出售价", coinPresentation(details.sellPrice)],
       ["最大耐久", details.maxDurability ?? "未知"],
       [
         "攻击间隔",
@@ -983,4 +1018,147 @@ for (const product of Object.keys(PRODUCTS)) {
     "PASS all-product ID35 list/detail isolation and source values",
     product
   )
+}
+
+function coinPresentation(value) {
+  if (value === null) return "未知"
+  if (value < 0) return value + "（原始值，含义未确认）"
+  const gold = Math.floor(value / 10000)
+  const silver = Math.floor(value / 100) % 100
+  const copper = value % 100
+  const portions = []
+  if (gold) portions.push(gold + " 金")
+  if (silver) portions.push(silver + " 银")
+  if (copper || !portions.length) portions.push(copper + " 铜")
+  return portions.join(" ") + "（原始 " + value + " 铜币）"
+}
+
+function assertKnownCombat(item, product, id) {
+  assert.equal(
+    item.inventoryTypeName,
+    id === 25 ? "主手" : "双手",
+    product + ": verified inventory label"
+  )
+  assert.ok(item.details, product + ": verified details")
+  const retail = product === "wow"
+  assert.equal(item.details.bonding, retail ? 2 : 0)
+  assert.equal(item.details.bindingName, retail ? "装备后绑定" : null)
+  assert.equal(item.details.damageType, 0)
+  if (retail || product === "wowf") {
+    assert.equal(
+      item.details.damageRanges,
+      null,
+      product + ": no guessed scaled damage"
+    )
+  } else {
+    const firstPair =
+      product === "wow_classic"
+        ? id === 25
+          ? [1, 1]
+          : [1, 2]
+        : id === 25
+          ? [1, 3]
+          : [3, 5]
+    assert.deepEqual(item.details.damageRanges, [
+      { min: firstPair[0], max: firstPair[1] },
+      ...Array.from({ length: 4 }, () => ({ min: 0, max: 0 })),
+    ])
+  }
+}
+
+function assertCombatPresentation(pageResult, item, product) {
+  const { html } = pageResult
+  const visible = decodeHtml(pageResult.visible)
+  const label = (name, id) =>
+    name !== null && id !== null
+      ? name + "（ID " + id + "）"
+      : (name ?? id ?? "未知")
+  assert.ok(
+    html.includes('data-item-quality="' + (item.qualityId ?? "unknown") + '"')
+  )
+  assert.ok(html.includes('aria-label="物品基础信息与交易"'))
+  assert.ok(visible.includes("基础信息"))
+  assert.ok(visible.includes("获得方式"))
+  assert.ok(
+    visible.includes("当前版本尚未收录经验证的掉落、任务或商人获取数据")
+  )
+  assert.ok(
+    visible.includes(
+      "装备部位 " + label(item.inventoryTypeName, item.inventoryType)
+    )
+  )
+  const d = item.details
+  if (d === null) {
+    assert.ok(!html.includes("data-damage-pair="))
+    assert.ok(!html.includes("data-base-dps="))
+    return
+  }
+  if (d.bonding === 0) assert.doesNotMatch(html, /<dt\b[^>]*>绑定<\/dt>/)
+  else assert.ok(visible.includes("绑定 " + label(d.bindingName, d.bonding)))
+  if (d.damageRanges === null) {
+    assert.ok(visible.includes("原始基础伤害 未收录"))
+    assert.ok(!html.includes("data-damage-pair="))
+    assert.ok(!html.includes("data-base-dps="))
+    return
+  }
+  assert.equal([...html.matchAll(/\bdata-damage-pair="/g)].length, 5)
+  for (let i = 0; i < 5; i++) {
+    const pair = d.damageRanges[i]
+    const text =
+      pair.min === null || pair.max === null
+        ? "未记录"
+        : !Number.isInteger(pair.min) ||
+            !Number.isInteger(pair.max) ||
+            pair.min < 0 ||
+            pair.max < pair.min ||
+            pair.max > 65535
+          ? "无效原始区间"
+          : pair.min + "–" + pair.max
+    assert.ok(
+      visible.includes("第 " + (i + 1) + " 对：" + text),
+      product + ": source damage pair"
+    )
+  }
+  const valid = d.damageRanges.every(
+    (pair) =>
+      Number.isInteger(pair.min) &&
+      Number.isInteger(pair.max) &&
+      pair.min >= 0 &&
+      pair.max >= pair.min &&
+      pair.max <= 65535
+  )
+  const active = d.damageRanges.filter(
+    (pair) => pair.min !== 0 || pair.max !== 0
+  )
+  if (
+    valid &&
+    active.length === 1 &&
+    Number.isInteger(d.itemDelay) &&
+    d.itemDelay > 0 &&
+    d.itemDelay <= 65535
+  ) {
+    const value = (
+      ((active[0].min + active[0].max) * 500) /
+      d.itemDelay
+    ).toFixed(2)
+    assert.ok(html.includes('data-base-dps="' + value + '"'))
+    assert.ok(visible.includes("未计缩放、属性与光环"))
+  } else assert.ok(!html.includes("data-base-dps="))
+}
+
+// Verified anomalous Classic source row: preserve the original API pair, but do not
+// display an inverted interval as real damage or compute a misleading DPS.
+const anomalous = await fetch(base + "/api/items/1117?product=wow_classic")
+if (anomalous.status === 200) {
+  const data = await anomalous.json()
+  if (data.version === "5.5.4.71317") {
+    assert.deepEqual(data.item.details.damageRanges[0], { min: 1, max: 0 })
+    const result = await page("/classic/items/1117?runId=" + data.runId)
+    assertCombatPresentation(result, data.item, "wow_classic")
+    assert.doesNotMatch(result.visible, /1\u20130/)
+    assert.ok(!result.html.includes("data-base-dps="))
+    console.log(
+      "PASS real Classic source ID1117 inverted range is not a valid displayed range or DPS"
+    )
+  }
 }
