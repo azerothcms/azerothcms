@@ -29,7 +29,8 @@ git --git-dir=source.git merge-base --is-ancestor "$1" FETCH_HEAD
 mkdir stage
 git --git-dir=source.git archive "$1" | tar -xf - -C stage
 cd stage
-pnpm --filter @workspace/sync... install --frozen-lockfile --ignore-scripts --config.ignore-pnpmfile=true --config.enable-global-virtual-store=false --config.package-import-method=copy
+export npm_config_registry=https://mirrors.cloud.tencent.com/npm/
+pnpm --filter @workspace/sync... install --frozen-lockfile --ignore-scripts --network-concurrency=4 --config.ignore-pnpmfile=true --config.enable-global-virtual-store=false --config.package-import-method=copy
 BUILD
 if pgrep -u azseal >/dev/null; then echo "Unexpected remaining build processes" >&2; exit 1; fi
 [[ -d stage && ! -L stage ]]
