@@ -96,12 +96,30 @@ export async function listPublishedReleases(
     .orderBy(asc(releases.product))
 }
 
+export type ItemListOptions = {
+  quality?: number
+  classId?: number
+  page?: number
+  pageSize?: number
+}
+
 export async function searchReleaseItems(
   db: MySql2Database,
   runId: number,
   locale: string,
-  query: string
+  query: string,
+  options: ItemListOptions = {}
 ) {
+  const { page = 1, pageSize = 20, quality, classId } = options
+  if (
+    !Number.isInteger(page) ||
+    page < 1 ||
+    page > 10_000 ||
+    !Number.isInteger(pageSize) ||
+    pageSize < 1 ||
+    pageSize > 100
+  )
+    throw new RangeError("Invalid item pagination")
   const numeric = /^\d+$/.test(query)
   const id = numeric ? Number(query) : undefined
   if (numeric && (!Number.isSafeInteger(id) || id! < 1 || id! > 0xffffffff))
@@ -131,7 +149,48 @@ export async function searchReleaseItems(
         eq(itemLocales.locale, locale)
       )
     )
-    .where(and(eq(items.runId, runId), filter))
+    .where(
+      and(
+        eq(items.runId, runId),
+        filter,
+        quality === undefined ? undefined : eq(items.qualityId, quality),
+        classId === undefined ? undefined : eq(items.classId, classId)
+      )
+    )
     .orderBy(asc(items.itemId))
-    .limit(21)
+    .limit(pageSize + 1)
+    .offset((page - 1) * pageSize)
+}
+
+// The caller resolves a published release once; detail uses its immutable run.
+export async function findReleaseItem(
+  db: MySql2Database,
+  runId: number,
+  locale: string,
+  id: number
+) {
+  if (!Number.isInteger(id) || id < 1 || id > 0xffffffff) return undefined
+  const [row] = await db
+    .select({
+      id: items.itemId,
+      name: itemLocales.name,
+      iconFileDataId: items.iconFileDataId,
+      qualityId: items.qualityId,
+      baseItemLevel: items.baseItemLevel,
+      classId: items.classId,
+      subclassId: items.subclassId,
+      inventoryType: items.inventoryType,
+    })
+    .from(items)
+    .leftJoin(
+      itemLocales,
+      and(
+        eq(itemLocales.runId, items.runId),
+        eq(itemLocales.itemId, items.itemId),
+        eq(itemLocales.locale, locale)
+      )
+    )
+    .where(and(eq(items.runId, runId), eq(items.itemId, id)))
+    .limit(1)
+  return row
 }

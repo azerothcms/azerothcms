@@ -96,4 +96,9 @@ db.lei.cool {
 
 ### 组织级部署凭据
 
-允许在 GitHub Organization Actions Secrets 统一管理 DEPLOY_HOST、DEPLOY_PORT、DEPLOY_SSH_KEY、DEPLOY_KNOWN_HOSTS，Repository access 选择 Selected repositories 且仅授权 azerothcms 仓库。服务器地址和端口优先读取 Secrets，兼容仓库 Variables（默认端口 22）；部署开关 DEPLOY_ENABLED 与 DEPLOY_MODE 必须保留为该仓库自己的 Variables，不要在组织层级统一启用。正式部署 job 使用 production 环境并仅允许受信任 main。生产 MySQL 凭据、root 密码仍仅保存在服务器，不能存入 GitHub。组织级 Secrets 不适用于 GitHub Free 组织的私有仓库；遇到该限制使用仓库级 Secrets 或核实组织计划。
+允许在 GitHub Organization Actions Secrets 统一管理 DEPLOY_HOST、DEPLOY_PORT、DEPLOY_SSH_KEY、DEPLOY_KNOWN_HOSTS，Repository access 选择 Selected repositories 且仅授权 azerothcms 仓库。服务器地址和端口优先读取 Secrets，兼容仓库 Variables（默认端口 22）；部署开关 DEPLOY_ENABLED 与 DEPLOY_MODE 可使用仓库 Variables，也可使用仅授权该仓库的组织 Variables；不得对组织全部仓库统一启用。正式部署 job 使用 production 环境并仅允许受信任 main。生产 MySQL 凭据、root 密码仍仅保存在服务器，不能存入 GitHub。组织级 Secrets 不适用于 GitHub Free 组织的私有仓库；遇到该限制使用仓库级 Secrets 或核实组织计划。
+
+
+### 首次种子快照（可选）
+
+本机已对四个已发布 zhCN 批次执行只读一致性事务，导出仅含游戏数据表的压缩 SQL 快照 azerothcms-published-20261225.sql.gz（约 4.8 MiB），另附 SHA256；不包含数据库账号、凭据或本地环境配置，不提交 Git。已在独立临时 MySQL 数据库迁移并恢复 629 条 SQL 语句，四产品分别为 176750、88705、24442、19470 物品，合计 309367，所有发布版本与 locale 行数一致，同 ID25 的等级差异也通过验证，临时库已删除。生产空数据库迁移完成、确认五张数据表为空后可从本机 SCP 两个文件再校验 SHA256，事务恢复快照，减少首次 Wago 下载；后续继续正常同步发布。禁止覆盖已有生产数据或在迁移前导入。

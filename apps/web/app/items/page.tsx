@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import Link from "next/link"
 import { CircleAlert, PackageSearch } from "lucide-react"
 import { PRODUCTS } from "@workspace/database/products"
 import {
@@ -21,9 +22,15 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@workspace/ui/components/empty"
+import { ItemFilters } from "@/components/item-filters"
+import {
+  ItemPagination,
+  VersionChangedAlert,
+} from "@/components/item-list-navigation"
 import { ItemSearch } from "@/components/item-search"
 import { ProductNavigation } from "@/components/product-navigation"
 import { getReleases, searchItems } from "@/lib/game-data"
+import { itemDetailHref, parseItemList } from "@/lib/item-query"
 import { parseProduct } from "@/lib/product-query"
 import { parseSearchQuery } from "@/lib/search-query"
 
@@ -33,22 +40,37 @@ export const dynamic = "force-dynamic"
 export default async function ItemsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string | string[]; product?: string | string[] }>
+  searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
   const params = await searchParams
-  const input = parseSearchQuery(params.q)
+  const input = parseItemList(params)
   const selected = parseProduct(params.product)
+  const search = parseSearchQuery(params.q)
   const product = selected.valid ? selected.product : undefined
+  const query = search.valid ? search.query : ""
   const catalog = await getReleases()
   const release = catalog.releases.find((row) => row.product === product)
+  const stale =
+    input.valid &&
+    release &&
+    input.runId !== undefined &&
+    input.runId !== String(release.runId)
   const result =
-    release && input.valid ? await searchItems(input.query, release) : null
+    release && input.valid && !stale
+      ? await searchItems(input.query, release, {
+          page: input.page,
+          pageSize: input.pageSize,
+          quality: input.quality,
+          classId: input.classId,
+        })
+      : null
+
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
       <div className="flex flex-col gap-2">
         <h1 className="text-3xl font-semibold tracking-tight">物品数据库</h1>
         <p className="text-muted-foreground">
-          按名称前缀或物品 ID 查找当前版本的游戏数据。
+          按名称前缀、物品 ID、品质 ID 或类别 ID 查找当前版本的游戏数据。
         </p>
       </div>
       <div className="flex justify-start">
@@ -56,29 +78,51 @@ export default async function ItemsPage({
           releases={catalog.releases}
           product={product}
           path="/items"
-          query={input.valid ? input.query : undefined}
+          query={query}
         />
       </div>
       {product && (
-        <div className="w-full max-w-2xl">
+        <div className="flex w-full max-w-2xl flex-col gap-4">
           <ItemSearch
+            key={product + ":" + query}
             product={product}
-            query={input.valid ? input.query : ""}
+            query={query}
+            quality={input.valid ? input.quality : undefined}
+            classId={input.valid ? input.classId : undefined}
+            pageSize={input.valid ? input.pageSize : undefined}
+            invalid={!input.valid && input.field === "q"}
+          />
+          <ItemFilters
+            key={JSON.stringify(
+              input.valid
+                ? [
+                    product,
+                    input.query,
+                    input.quality,
+                    input.classId,
+                    input.pageSize,
+                  ]
+                : [product]
+            )}
+            product={product}
+            query={query}
+            quality={input.valid ? input.quality : undefined}
+            classId={input.valid ? input.classId : undefined}
+            pageSize={input.valid ? input.pageSize : 20}
+            invalidField={!input.valid ? input.field : undefined}
           />
         </div>
       )}
-      {!selected.valid ? (
+      {!input.valid ? (
         <Alert variant="destructive">
           <CircleAlert />
-          <AlertTitle>无效的游戏版本</AlertTitle>
-          <AlertDescription>请选择已发布的游戏版本。</AlertDescription>
-        </Alert>
-      ) : !input.valid ? (
-        <Alert variant="destructive">
-          <CircleAlert />
-          <AlertTitle>搜索参数无效</AlertTitle>
+          <AlertTitle>
+            {input.field === "product" ? "无效的游戏版本" : "搜索条件无效"}
+          </AlertTitle>
           <AlertDescription>{input.reason}</AlertDescription>
         </Alert>
+      ) : stale ? (
+        <VersionChangedAlert input={input} />
       ) : result?.status !== "ready" ? (
         <Alert>
           <CircleAlert />
@@ -88,7 +132,7 @@ export default async function ItemsPage({
               : "数据暂时不可用"}
           </AlertTitle>
           <AlertDescription>
-            {PRODUCTS[selected.product]}，请稍后重试。
+            {PRODUCTS[input.product]}，请稍后重试。
           </AlertDescription>
         </Alert>
       ) : (
@@ -110,7 +154,9 @@ export default async function ItemsPage({
                   <PackageSearch />
                 </EmptyMedia>
                 <EmptyTitle>没有找到匹配的物品</EmptyTitle>
-                <EmptyDescription>请输入名称前缀或物品 ID。</EmptyDescription>
+                <EmptyDescription>
+                  请修改搜索条件或返回上一页。
+                </EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
@@ -118,7 +164,18 @@ export default async function ItemsPage({
               {result.items.map((item) => (
                 <Card key={item.id} size="sm">
                   <CardHeader>
-                    <CardTitle>{item.name ?? `物品 #${item.id}`}</CardTitle>
+                    <CardTitle>
+                      <Link
+                        href={itemDetailHref(item.id, {
+                          ...input,
+                          runId: String(result.release.runId),
+                        })}
+                        className="underline-offset-4 hover:underline"
+                        prefetch={false}
+                      >
+                        {item.name ?? `物品 #${item.id}`}
+                      </Link>
+                    </CardTitle>
                     <CardDescription>ID {item.id}</CardDescription>
                   </CardHeader>
                   <CardContent className="flex flex-wrap gap-2">
@@ -128,11 +185,19 @@ export default async function ItemsPage({
                     <Badge variant="outline">
                       品质 {item.qualityId ?? "未知"}
                     </Badge>
+                    <Badge variant="outline">
+                      类别 {item.classId ?? "未知"}
+                    </Badge>
                   </CardContent>
                 </Card>
               ))}
             </div>
           )}
+          <ItemPagination
+            input={input}
+            runId={String(result.release.runId)}
+            hasMore={result.hasMore}
+          />
         </>
       )}
     </div>

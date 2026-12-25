@@ -1,9 +1,11 @@
 import "server-only"
 
 import {
+  findReleaseItem,
   listPublishedReleases,
   openDatabase,
   searchReleaseItems,
+  type ItemListOptions,
 } from "@workspace/database"
 import {
   DEFAULT_LOCALE,
@@ -38,22 +40,45 @@ export async function getReleases() {
   }
 }
 
-export async function searchItems(query: string, release: PublishedRelease) {
+export async function searchItems(
+  query: string,
+  release: PublishedRelease,
+  options: ItemListOptions = {}
+) {
+  const { page = 1, pageSize = 20 } = options
   try {
     const items = await searchReleaseItems(
       getDb(),
       release.runId,
       release.locale,
-      query
+      query,
+      options
     )
     return {
       status: "ready" as const,
       release,
-      items: items.slice(0, 20),
-      hasMore: items.length > 20,
+      items: items.slice(0, pageSize),
+      hasMore: items.length > pageSize,
+      page,
+      pageSize,
     }
   } catch {
     console.error("AzerothCMS: item search unavailable")
+    return { status: "unavailable" as const }
+  }
+}
+
+export async function getItem(id: number, release: PublishedRelease) {
+  try {
+    const item = await findReleaseItem(
+      getDb(),
+      release.runId,
+      release.locale,
+      id
+    )
+    return { status: "ready" as const, release, item }
+  } catch {
+    console.error("AzerothCMS: item detail unavailable")
     return { status: "unavailable" as const }
   }
 }

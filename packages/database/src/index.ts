@@ -42,8 +42,10 @@ export function openDatabase(url = process.env.DATABASE_URL) {
 export {
   findPublishedItem,
   findPublishedRelease,
+  findReleaseItem,
   listPublishedReleases,
   searchReleaseItems,
+  type ItemListOptions,
 } from "./items.ts"
 export type {
   PoolConnection,

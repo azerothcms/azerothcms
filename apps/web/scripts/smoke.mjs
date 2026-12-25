@@ -10,7 +10,7 @@ const cases = [
     "/items?q=" + encodeURIComponent("不存在的物品azcmsvalidation"),
     ["没有找到匹配的物品"],
   ],
-  ["/items?q=4294967296", ["搜索参数无效"]],
+  ["/items?q=4294967296", ["搜索条件无效"]],
 ]
 async function page(path) {
   const response = await fetch(new URL(path, base))
@@ -61,10 +61,12 @@ for (const productParam of [
   }
 }
 
+const publishedProducts = new Map()
 for (const product of ["wow", "wow_classic", "wow_classic_era", "wowf"]) {
   const home = await page("/?product=" + product)
   const results = await page("/items?product=" + product + "&q=25")
   const marker = selectedProduct(home.html)
+  publishedProducts.set(product, Boolean(marker))
   if (marker) {
     assert.equal(marker, product)
     assert.equal(selectedProduct(results.html), product)
@@ -97,3 +99,292 @@ assert.equal(health.status, 200)
 assert.match(health.headers.get("cache-control") ?? "", /no-store/i)
 assert.deepEqual(await health.json(), { status: "ok" })
 console.log("PASS /api/health")
+
+async function api(path, status = 200) {
+  const response = await fetch(new URL(path, base))
+  assert.equal(response.status, status, path)
+  assert.match(response.headers.get("cache-control") ?? "", /no-store/i, path)
+  const body = await response.json()
+  console.log("PASS API", response.status, path)
+  return body
+}
+
+async function apiError(path, status, code, field) {
+  const { error } = await api(path, status)
+  assert.equal(error?.code, code, path)
+  if (field !== undefined) assert.equal(error.field, field, path)
+  assert.equal(typeof error.message, "string", path)
+  assert.ok(error.message.length, path)
+}
+
+function assertRelease(body, product, previous) {
+  assert.equal(body.product, product)
+  assert.equal(body.locale, "zhCN")
+  assert.match(body.version, /^\d+\.\d+\.\d+\.\d+$/)
+  assert.equal(typeof body.runId, "string")
+  assert.match(body.runId, /^[1-9]\d*$/)
+  if (previous) {
+    assert.equal(body.runId, previous.runId)
+    assert.equal(body.version, previous.version)
+  }
+}
+
+function assertItemDetail(detail, summary) {
+  for (const key of [
+    "id",
+    "name",
+    "iconFileDataId",
+    "qualityId",
+    "baseItemLevel",
+    "classId",
+  ]) {
+    assert.equal(detail[key], summary[key], key)
+  }
+  for (const key of [
+    "iconFileDataId",
+    "qualityId",
+    "baseItemLevel",
+    "classId",
+    "subclassId",
+    "inventoryType",
+  ]) {
+    assert.ok(detail[key] === null || Number.isInteger(detail[key]), key)
+  }
+}
+
+const first = await api("/api/items?pageSize=3")
+assertRelease(first, "wow")
+assert.equal(first.page, 1)
+assert.equal(first.pageSize, 3)
+assert.equal(first.hasMore, true)
+assert.equal(first.items.length, 3)
+const pinned = "&runId=" + first.runId
+const second = await api("/api/items?page=2&pageSize=3" + pinned)
+assertRelease(second, "wow", first)
+assert.equal(second.page, 2)
+assert.equal(second.pageSize, 3)
+assert.equal(second.items.length, 3)
+const sortedIds = [...first.items, ...second.items].map((item) => item.id)
+assert.deepEqual(
+  sortedIds,
+  [...new Set(sortedIds)].sort((a, b) => a - b)
+)
+
+const readyDetails = new Map()
+for (const [product, ready] of publishedProducts) {
+  const scope = "product=" + product
+  if (!ready) {
+    await apiError("/api/items?" + scope, 503, "DATA_NOT_READY")
+    await apiError("/api/items/25?" + scope, 503, "DATA_NOT_READY")
+    continue
+  }
+  const result = await api("/api/items?q=25&" + scope)
+  assertRelease(result, product)
+  assert.equal(result.page, 1)
+  assert.equal(result.pageSize, 20)
+  assert.equal(result.hasMore, false)
+  assert.ok(result.items.length <= 1)
+  if (product === "wow") assert.equal(result.items.length, 1)
+  const detailPath = "/api/items/25?" + scope + "&runId=" + result.runId
+  if (result.items.length) {
+    assert.equal(result.items[0].id, 25)
+    const detail = await api(detailPath)
+    assertRelease(detail, product, result)
+    assertItemDetail(detail.item, result.items[0])
+    readyDetails.set(product, result.runId)
+  } else {
+    await apiError(detailPath, 404, "ITEM_NOT_FOUND", "id")
+  }
+  if (product !== "wow") {
+    assert.notEqual(result.runId, first.runId)
+    await apiError(
+      "/api/items?" + scope + pinned,
+      409,
+      "VERSION_CHANGED",
+      "runId"
+    )
+    await apiError(
+      "/api/items/25?" + scope + pinned,
+      409,
+      "VERSION_CHANGED",
+      "runId"
+    )
+  }
+}
+
+const exact = await api("/api/items/25?locale=zhCN&runId=" + first.runId)
+assertRelease(exact, "wow", first)
+assert.equal(exact.item.id, 25)
+const candidate =
+  exact.item.qualityId !== null && exact.item.classId !== null
+    ? exact.item
+    : (await api("/api/items?pageSize=100" + pinned)).items.find(
+        (item) => item.qualityId !== null && item.classId !== null
+      )
+assert.ok(candidate, "actual filterable item")
+const filterParams =
+  "q=" +
+  candidate.id +
+  "&quality=" +
+  candidate.qualityId +
+  "&classId=" +
+  candidate.classId
+const filtered = await api("/api/items?" + filterParams + pinned)
+assertRelease(filtered, "wow", first)
+assert.deepEqual(
+  filtered.items.map((item) => item.id),
+  [candidate.id]
+)
+assert.equal(filtered.hasMore, false)
+const wrongQuality = candidate.qualityId === 0 ? 1 : 0
+assert.deepEqual(
+  (
+    await api(
+      "/api/items?q=" +
+        candidate.id +
+        "&quality=" +
+        wrongQuality +
+        "&classId=" +
+        candidate.classId +
+        pinned
+    )
+  ).items,
+  []
+)
+const zero = await api("/api/items?quality=0&pageSize=3" + pinned)
+assert.ok(zero.items.every((item) => item.qualityId === 0))
+const literal = await api("/api/items?q=" + encodeURIComponent("%_!") + pinned)
+assert.ok(literal.items.every((item) => item.name?.startsWith("%_!")))
+const missing = await api("/api/items?q=4294967295" + pinned)
+assert.deepEqual(missing.items, [])
+assert.equal(missing.hasMore, false)
+await apiError(
+  "/api/items/4294967295?runId=" + first.runId,
+  404,
+  "ITEM_NOT_FOUND",
+  "id"
+)
+
+const stale = first.runId === "1" ? "2" : "1"
+await apiError(
+  "/api/items?page=2&runId=" + stale,
+  409,
+  "VERSION_CHANGED",
+  "runId"
+)
+await apiError("/api/items/25?runId=" + stale, 409, "VERSION_CHANGED", "runId")
+for (const [params, field] of [
+  ["product=__proto__", "product"],
+  ["product=wow&product=wow", "product"],
+  ["locale=enUS", "locale"],
+  ["locale=zhCN&locale=zhCN", "locale"],
+  ["q=0", "q"],
+  ["q=25&q=25", "q"],
+  ["page=0", "page"],
+  ["page=", "page"],
+  ["page=1e2", "page"],
+  ["page=10001", "page"],
+  ["pageSize=101", "pageSize"],
+  ["pageSize=20&pageSize=20", "pageSize"],
+  ["quality=-1", "quality"],
+  ["classId=4294967296", "classId"],
+  ["quality=", "quality"],
+  ["runId=0", "runId"],
+  ["runId=1&runId=1", "runId"],
+]) {
+  await apiError("/api/items?" + params, 400, "INVALID_ARGUMENT", field)
+}
+for (const id of ["0", "4294967296", "1e3"]) {
+  await apiError("/api/items/" + id, 400, "INVALID_ARGUMENT", "id")
+}
+
+const localLinks = (html) =>
+  [...html.matchAll(/\bhref="([^"]+)"/g)]
+    .map((match) => new URL(match[1].replace(/&amp;/g, "&"), base))
+    .filter((url) => url.origin === new URL(base).origin)
+for (const [product, runId] of readyDetails) {
+  if (product === "wow") continue
+  const scopedList = await page("/items?q=25&product=" + product)
+  const scopedLink = localLinks(scopedList.html).find(
+    (url) => url.pathname === "/items/25"
+  )
+  assert.ok(scopedLink, product + ": detail link")
+  assert.equal(scopedLink.searchParams.get("product"), product)
+  assert.equal(scopedLink.searchParams.get("runId"), runId)
+  const scopedDetail = await page(scopedLink.pathname + scopedLink.search)
+  assert.equal(selectedProduct(scopedDetail.html), product)
+  assert.ok(
+    localLinks(scopedDetail.html).some(
+      (url) =>
+        url.pathname === "/items" &&
+        url.searchParams.get("product") === product &&
+        url.searchParams.get("q") === "25" &&
+        url.searchParams.get("runId") === runId
+    ),
+    product + ": detail back scope"
+  )
+  console.log("PASS scoped detail links", product)
+}
+const listHtml = await page("/items?pageSize=3" + pinned)
+const next = localLinks(listHtml.html).find(
+  (url) => url.pathname === "/items" && url.searchParams.get("page") === "2"
+)
+assert.ok(next, "next page link")
+assert.equal(next.searchParams.get("runId"), first.runId)
+assert.equal(next.searchParams.get("pageSize"), "3")
+const secondHtml = await page(next.pathname + next.search)
+const detailLink = localLinks(secondHtml.html).find(
+  (url) => url.pathname === "/items/" + second.items[0].id
+)
+assert.ok(detailLink, "page 2 detail link")
+assert.equal(detailLink.searchParams.get("page"), "2")
+assert.equal(detailLink.searchParams.get("runId"), first.runId)
+const detailHtml = await page(detailLink.pathname + detailLink.search)
+assert.equal(selectedProduct(detailHtml.html), "wow")
+assert.ok(detailHtml.visible.includes(String(second.items[0].id)))
+assert.ok(
+  localLinks(detailHtml.html).some(
+    (url) =>
+      url.pathname === "/items" &&
+      url.searchParams.get("page") === "2" &&
+      url.searchParams.get("pageSize") === "3" &&
+      url.searchParams.get("runId") === first.runId
+  ),
+  "detail back link pins page 2"
+)
+const filterHtml = await page("/items?" + filterParams + pinned)
+const filteredDetail = localLinks(filterHtml.html).find(
+  (url) => url.pathname === "/items/" + candidate.id
+)
+assert.ok(filteredDetail, "filtered detail link")
+for (const [param, value] of new URLSearchParams(filterParams + pinned))
+  assert.equal(filteredDetail.searchParams.get(param), value, param)
+const filterDetailHtml = await page(
+  filteredDetail.pathname + filteredDetail.search
+)
+assert.ok(
+  localLinks(filterDetailHtml.html).some(
+    (url) =>
+      url.pathname === "/items" &&
+      [...new URLSearchParams(filterParams + pinned)].every(
+        ([param, value]) => url.searchParams.get(param) === value
+      )
+  ),
+  "detail back link preserves filters"
+)
+for (const path of ["/items?q=25&runId=" + stale, "/items/25?runId=" + stale]) {
+  const html = await page(path)
+  assert.ok(
+    html.visible.includes("\u6e38\u620f\u7248\u672c\u5df2\u53d8\u66f4"),
+    path
+  )
+}
+assert.ok(
+  (await page("/items/4294967295")).visible.includes(
+    "\u672a\u627e\u5230\u7269\u54c1"
+  )
+)
+assert.ok(
+  (await page("/items/0")).visible.includes("\u65e0\u6548\u7684\u7269\u54c1 ID")
+)
+console.log("PASS pagination links, filtered detail, stale and missing states")

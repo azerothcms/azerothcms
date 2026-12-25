@@ -7,6 +7,7 @@ import { openDatabase } from "../src/index.ts"
 import {
   findPublishedItem,
   findPublishedRelease,
+  findReleaseItem,
   listPublishedReleases,
   searchReleaseItems,
 } from "../src/items.ts"
@@ -170,16 +171,14 @@ test("release catalogue and same item IDs remain independently scoped by product
           status: "ready" | "loading"
         ) {
           const [build] = await tx.insert(builds).values({ product, version })
-          const [batch] = await tx
-            .insert(runs)
-            .values({
-              product,
-              locale,
-              buildId: build.insertId,
-              status,
-              matchedRows: 1,
-              itemRows: 1,
-            })
+          const [batch] = await tx.insert(runs).values({
+            product,
+            locale,
+            buildId: build.insertId,
+            status,
+            matchedRows: 1,
+            itemRows: 1,
+          })
           const runId = batch.insertId
           await tx.insert(items).values({ runId, itemId: 25, qualityId: 0 })
           await tx
@@ -231,6 +230,14 @@ test("release catalogue and same item IDs remain independently scoped by product
           undefined
         )
         assert.equal(
+          (await findReleaseItem(tx, retail, locale, 25))?.name,
+          "Retail scoped item"
+        )
+        assert.equal(
+          (await findReleaseItem(tx, forever, locale, 25))?.name,
+          "Forever scoped item"
+        )
+        assert.equal(
           (await searchReleaseItems(tx, retail, locale, "25"))[0]?.name,
           "Retail scoped item"
         )
@@ -253,6 +260,205 @@ test("release catalogue and same item IDs remain independently scoped by product
     assert.deepEqual(await listPublishedReleases(db, locale), [])
     assert.deepEqual(
       await db.select().from(builds).where(eq(builds.version, version)),
+      []
+    )
+  } finally {
+    await pool.end()
+  }
+})
+
+test("item pagination, combined filters and detail reads stay pinned to their immutable batch", async () => {
+  const { db, pool } = openDatabase()
+  const locale = "t" + randomUUID().slice(0, 7)
+  const product = "test_" + randomUUID().slice(0, 16)
+  const version = "0.0.0." + Date.now().toString()
+  const rollback = new Error("rollback item detail test data")
+  try {
+    await assert.rejects(
+      db.transaction(async (tx) => {
+        const [build] = await tx.insert(builds).values({ product, version })
+        const makeRun = async () =>
+          (
+            await tx.insert(runs).values({
+              product,
+              locale,
+              buildId: build.insertId,
+              status: "ready",
+            })
+          )[0].insertId
+        const runId = await makeRun()
+        const otherRun = await makeRun()
+        await tx.insert(items).values([
+          { runId, itemId: 40, qualityId: 0, classId: 0 },
+          {
+            runId,
+            itemId: 10,
+            qualityId: 0,
+            classId: 2,
+            subclassId: 0,
+            baseItemLevel: 0,
+            inventoryType: 0,
+            iconFileDataId: 0,
+          },
+          { runId, itemId: 60 },
+          { runId, itemId: 20, qualityId: 0, classId: 2 },
+          { runId, itemId: 50, qualityId: 1, classId: 2 },
+          { runId, itemId: 30, qualityId: 0, classId: 2 },
+          { runId: otherRun, itemId: 10, qualityId: 4, classId: 7 },
+        ])
+        await tx.insert(itemLocales).values([
+          { runId, itemId: 10, locale, name: "Sword literal%_!" },
+          { runId, itemId: 20, locale, name: "Sword literalXY" },
+          { runId, itemId: 30, locale, name: "Sword other" },
+          { runId, itemId: 40, locale, name: "Sword other class" },
+          { runId, itemId: 50, locale, name: "Sword other quality" },
+          { runId: otherRun, itemId: 10, locale, name: "Other batch same ID" },
+        ])
+        await tx.insert(releases).values({ product, locale, runId })
+        const list = (page: number) =>
+          searchReleaseItems(tx, runId, locale, "", { page, pageSize: 2 })
+        const ids = (rows: { id: number }[]) => rows.map((row) => row.id)
+        const first = await list(1)
+        const second = await list(2)
+        const third = await list(3)
+        assert.deepEqual(ids(first), [10, 20, 30])
+        assert.deepEqual(ids(second), [30, 40, 50])
+        assert.deepEqual(ids(third), [50, 60])
+        assert.deepEqual(ids(await list(4)), [])
+        assert.deepEqual(
+          ids([...first.slice(0, 2), ...second.slice(0, 2), ...third]),
+          [10, 20, 30, 40, 50, 60]
+        )
+        const filtered = { quality: 0, classId: 2, page: 1, pageSize: 2 }
+        assert.deepEqual(
+          ids(await searchReleaseItems(tx, runId, locale, "Sword", filtered)),
+          [10, 20, 30]
+        )
+        assert.deepEqual(
+          ids(
+            await searchReleaseItems(tx, runId, locale, "Sword", {
+              ...filtered,
+              page: 2,
+            })
+          ),
+          [30]
+        )
+        assert.deepEqual(
+          ids(
+            await searchReleaseItems(
+              tx,
+              runId,
+              locale,
+              "Sword literal%_",
+              filtered
+            )
+          ),
+          [10]
+        )
+        assert.deepEqual(
+          ids(await searchReleaseItems(tx, runId, locale, "10", filtered)),
+          [10]
+        )
+        assert.deepEqual(
+          ids(
+            await searchReleaseItems(tx, runId, locale, "10", {
+              ...filtered,
+              quality: 1,
+            })
+          ),
+          []
+        )
+        assert.deepEqual(
+          ids(
+            await searchReleaseItems(tx, runId, locale, "10", {
+              ...filtered,
+              classId: 4,
+            })
+          ),
+          []
+        )
+        assert.deepEqual(
+          ids(await searchReleaseItems(tx, runId, locale, "", { quality: 0 })),
+          [10, 20, 30, 40]
+        )
+        assert.deepEqual(
+          ids(await searchReleaseItems(tx, runId, locale, "", { classId: 2 })),
+          [10, 20, 30, 50]
+        )
+        assert.deepEqual(
+          await searchReleaseItems(tx, runId, locale, "4294967296", filtered),
+          []
+        )
+        assert.deepEqual(
+          ids(await searchReleaseItems(tx, runId, locale, "", { classId: 0 })),
+          [40]
+        )
+        for (const options of [
+          { page: 0 },
+          { page: 10001 },
+          { pageSize: 0 },
+          { pageSize: 101 },
+        ]) {
+          await assert.rejects(
+            searchReleaseItems(tx, runId, locale, "", options),
+            RangeError
+          )
+        }
+        for (const id of [0, -1, 1.1, 4294967296])
+          assert.equal(await findReleaseItem(tx, runId, locale, id), undefined)
+        const detail = await findReleaseItem(tx, runId, locale, 10)
+        assert.deepEqual(detail, {
+          id: 10,
+          name: "Sword literal%_!",
+          qualityId: 0,
+          classId: 2,
+          subclassId: 0,
+          baseItemLevel: 0,
+          inventoryType: 0,
+          iconFileDataId: 0,
+        })
+        const baseOnly = await findReleaseItem(tx, runId, locale, 60)
+        assert.deepEqual(baseOnly, {
+          id: 60,
+          name: null,
+          qualityId: null,
+          classId: null,
+          subclassId: null,
+          baseItemLevel: null,
+          inventoryType: null,
+          iconFileDataId: null,
+        })
+        assert.equal(await findReleaseItem(tx, runId, locale, 999), undefined)
+        assert.equal(
+          (await findReleaseItem(tx, otherRun, locale, 10))?.name,
+          "Other batch same ID"
+        )
+        assert.equal(await findReleaseItem(tx, otherRun, locale, 20), undefined)
+        // Simulate publishing a new batch inside this isolated transaction;
+        // previously pinned list/detail reads must never cross over to it.
+        await tx
+          .update(releases)
+          .set({ runId: otherRun })
+          .where(eq(releases.product, product))
+        assert.equal(
+          (await findPublishedRelease(tx, product, locale))?.runId,
+          otherRun
+        )
+        assert.equal(
+          (await findPublishedItem(tx, product, locale, 10))?.name,
+          "Other batch same ID"
+        )
+        assert.equal(
+          (await findReleaseItem(tx, runId, locale, 10))?.name,
+          "Sword literal%_!"
+        )
+        assert.deepEqual(ids(await list(2)), [30, 40, 50])
+        throw rollback
+      }),
+      (error) => error === rollback
+    )
+    assert.deepEqual(
+      await db.select().from(builds).where(eq(builds.product, product)),
       []
     )
   } finally {

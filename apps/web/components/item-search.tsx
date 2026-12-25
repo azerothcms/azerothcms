@@ -11,17 +11,34 @@ import {
 export function ItemSearch({
   query = "",
   product = DEFAULT_PRODUCT,
+  quality,
+  classId,
+  pageSize = 20,
+  invalid = false,
 }: {
   query?: string
   product?: Product
+  quality?: number
+  classId?: number
+  pageSize?: number
+  invalid?: boolean
 }) {
   return (
     <form action="/items" method="get" role="search">
       {product !== DEFAULT_PRODUCT && (
         <input type="hidden" name="product" value={product} />
       )}
+      {quality !== undefined && (
+        <input type="hidden" name="quality" value={quality} />
+      )}
+      {classId !== undefined && (
+        <input type="hidden" name="classId" value={classId} />
+      )}
+      {pageSize !== 20 && (
+        <input type="hidden" name="pageSize" value={pageSize} />
+      )}
       <FieldGroup>
-        <Field>
+        <Field data-invalid={invalid || undefined}>
           <FieldLabel htmlFor="item-search" className="sr-only">
             物品名称或 ID
           </FieldLabel>
@@ -31,6 +48,7 @@ export function ItemSearch({
             </InputGroupAddon>
             <InputGroupInput
               id="item-search"
+              aria-invalid={invalid || undefined}
               name="q"
               type="search"
               placeholder="搜索物品名称或 ID，例如 25"
