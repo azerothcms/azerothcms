@@ -1,16 +1,19 @@
-import type { Metadata } from "next"
+import { CatalogItems } from "@/components/catalog-items"
 import { InvalidProductPage } from "@/components/invalid-product-page"
 import type { PageSearchParams } from "@/lib/product-query"
-import { redirectLegacyProduct } from "@/lib/product-route"
-
-export const metadata: Metadata = { title: "物品搜索" }
+import { resolvePageProduct } from "@/lib/product-route"
 export const dynamic = "force-dynamic"
-
-export default async function LegacyItems({
+export const metadata = { title: "物品查询" }
+export default async function Items({
   searchParams,
 }: {
   searchParams: Promise<PageSearchParams>
 }) {
-  redirectLegacyProduct("/items", await searchParams)
-  return <InvalidProductPage />
+  const values = await searchParams
+  const product = resolvePageProduct("/items", values)
+  return product ? (
+    <CatalogItems product={product} params={values} />
+  ) : (
+    <InvalidProductPage />
+  )
 }

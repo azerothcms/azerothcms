@@ -21,7 +21,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@workspace/ui/components/empty"
-import { BuildNavigation } from "@/components/build-navigation"
 import { ItemFilters } from "@/components/item-filters"
 import {
   ItemPagination,
@@ -35,17 +34,15 @@ import { parseSearchQuery } from "@/lib/search-query"
 
 export async function CatalogItems({
   product,
-  build,
   params,
 }: {
   product: Product
-  build?: string
   params: PageSearchParams
 }) {
-  const input = parseItemList({ ...params, product, build })
+  const input = parseItemList({ ...params, product })
   const search = parseSearchQuery(params.q)
   const query = search.valid ? search.query : ""
-  const catalog = await getCatalog(product, build)
+  const catalog = await getCatalog(product)
   const release = catalog.release
   const stale =
     input.valid &&
@@ -77,17 +74,10 @@ export async function CatalogItems({
           按名称前缀、物品 ID、品质 ID 或类别 ID 查找当前版本的游戏数据。
         </p>
       </div>
-      <BuildNavigation
-        product={product}
-        path="/items"
-        query={query}
-        build={build}
-      />
       <div className="flex w-full max-w-2xl flex-col gap-4">
         <ItemSearch
-          key={product + ":" + (build ?? "") + ":" + query}
+          key={product + ":" + query}
           product={product}
-          build={build}
           query={query}
           quality={input.valid ? input.quality : undefined}
           classId={input.valid ? input.classId : undefined}
@@ -99,16 +89,14 @@ export async function CatalogItems({
             input.valid
               ? [
                   product,
-                  build,
                   input.query,
                   input.quality,
                   input.classId,
                   input.pageSize,
                 ]
-              : [product, build]
+              : [product]
           )}
           product={product}
-          build={build}
           query={query}
           quality={input.valid ? input.quality : undefined}
           classId={input.valid ? input.classId : undefined}
@@ -133,9 +121,7 @@ export async function CatalogItems({
           <CircleAlert />
           <AlertTitle>
             {!release && catalog.status === "ready"
-              ? build
-                ? "该 Build 尚未正式发布"
-                : "暂无已发布的物品数据"
+              ? "暂无已发布的物品数据"
               : "数据暂时不可用"}
           </AlertTitle>
           <AlertDescription>

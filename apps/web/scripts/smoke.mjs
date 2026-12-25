@@ -8,8 +8,8 @@ const version = JSON.parse(
   readFileSync(new URL("../../../package.json", import.meta.url), "utf8")
 ).version
 const product = "wowf"
-const home = "/forever"
-const list = home + "/items"
+const home = "/"
+const list = "/items"
 const detail = list + "/25"
 assert.deepEqual(PRODUCTS, { wowf: "无限服" })
 assert.equal(DEFAULT_PRODUCT, product)
@@ -55,10 +55,13 @@ async function page(path, status = 200) {
     for (const url of hrefs(html)) {
       if (url.pathname.startsWith("/api/")) continue
       assert.ok(
-        url.pathname === home || url.pathname.startsWith(home + "/"),
-        path + ": canonical Forever link " + url.pathname
+        url.pathname === "/" ||
+          url.pathname === "/items" ||
+          /^\/items\/\d+$/.test(url.pathname),
+        "stable public link " + url.pathname
       )
       assert.equal(url.searchParams.has("product"), false)
+      assert.equal(url.searchParams.has("build"), false)
     }
     assert.ok(
       !/data-product-option=/.test(html),
@@ -201,9 +204,9 @@ async function invalid(path) {
 }
 
 // Default scope and historical URL compatibility.
-await redirect("/", home)
-await redirect("/items?q=25", list, "q=25")
-await redirect("/items/25", detail)
+await redirect("/forever", home)
+await redirect("/forever/items?q=25", list, "q=25")
+await redirect("/forever/items/25", detail)
 await redirect("/?product=wowf", home)
 const filters =
   "q=" +
@@ -211,6 +214,8 @@ const filters =
   "&quality=0&classId=2&page=3&pageSize=5&runId=42"
 await redirect("/items?product=wowf&" + filters, list, filters)
 await redirect("/items/25?product=wowf&" + filters, detail, filters)
+await redirect("/forever/items?product=wowf&" + filters, list, filters)
+await redirect("/forever/items/25?product=wowf&" + filters, detail, filters)
 await redirect(list + "?product=wowf&" + filters, list, filters)
 for (const slug of removedSlugs)
   for (const path of [
@@ -227,7 +232,14 @@ for (const path of [
 ])
   await page(path, 404)
 for (const p of [...removed, "bad", "__proto__", "wowf&product=wowf"]) {
-  for (const path of ["/", "/items", "/items/25", home, list, detail])
+  for (const path of [
+    "/",
+    "/items",
+    "/items/25",
+    "/forever",
+    "/forever/items",
+    "/forever/items/25",
+  ])
     await invalid(path + "?product=" + p)
   await apiError("/api/items?product=" + p, 400, "INVALID_ARGUMENT", "product")
   await apiError(
@@ -358,58 +370,18 @@ for (const path of [list, detail]) {
   assert.ok(stale.visible.includes("游戏版本已变更"))
 }
 
-// A fixed current Build remains a stable path and matches the same data.
+// Build remains a machine API query, not a public page URL.
 const build = current.version
-const fixed = home + "/" + build
-const fixedDetail = fixed + "/items/25"
 assert.deepEqual(
   await api("/api/items/25?build=" + build + "&runId=" + current.runId),
   current
 )
-assert.equal(selected((await page(fixed)).html), product)
-const pinnedHome = await page(fixed)
-assertScopedLink(pinnedHome.html, fixed + "/items")
-const pinnedList = await page(fixed + "/items?q=25")
-assertScopedLink(pinnedList.html, fixedDetail + "?q=25&runId=" + current.runId)
-assertScopedLink(
-  await page(fixed + "/items?pageSize=3").then((x) => x.html),
-  fixed + "/items?page=2&pageSize=3&runId=" + current.runId
-)
-const pinnedDetail = await page(fixedDetail + "?q=25&runId=" + current.runId)
-assertDetail(pinnedDetail, current.item)
-assertScopedLink(
-  pinnedDetail.html,
-  fixed + "/items?q=25&runId=" + current.runId
-)
-assertScopedLink(pinnedDetail.html, home + "/builds?target=items&q=25")
-const directory = await page(home + "/builds?target=items&q=25")
-assert.ok(
-  directory.html.includes('href="' + fixed + '/items?q=25"') ||
-    directory.visible.includes("下一页")
-)
-assert.ok(directory.visible.includes("已发布 Build 目录"))
-await redirect(
-  "/items/25?product=wowf&build=" + build + "&runId=" + current.runId,
-  fixedDetail,
-  "runId=" + current.runId
-)
-await redirect(list + "?build=" + build + "&q=25", fixed + "/items", "q=25")
-await redirect(
-  fixed + "/items?build=" + build + "&q=25",
-  fixed + "/items",
-  "q=25"
-)
-await invalid(fixed + "/items?build=0.0.0.0")
-await invalid(fixed + "/items?build=" + build + "&build=" + build)
 await apiError(
   "/api/items/25?build=" + build + "&runId=" + wrongRun,
   409,
   "VERSION_CHANGED",
   "runId"
 )
-const missing = await page(home + "/0.0.0.0/items/25?runId=" + current.runId)
-assert.equal(selected(missing.html), undefined)
-assert.ok(missing.visible.includes("该 Build 尚未正式发布"))
 await apiError(
   "/api/items/25?build=0.0.0.0&runId=" + current.runId,
   404,
@@ -417,24 +389,39 @@ await apiError(
   "build"
 )
 const short = build.split(".")[3]
-const alias = await fetch(base + home + "/" + short + "/items/25?q=25", {
-  redirect: "manual",
-})
-if (alias.status === 307) {
-  const url = new URL(alias.headers.get("location"), base)
-  assert.equal(url.pathname, fixedDetail)
-  assert.equal(url.searchParams.get("q"), "25")
-  assert.deepEqual(await api("/api/items/25?build=" + short), current)
-} else {
-  assert.equal(alias.status, 200)
-  assert.ok((await alias.text()).includes("短 Build 编号不唯一"))
-  await apiError(
-    "/api/items/25?build=" + short,
-    400,
-    "INVALID_ARGUMENT",
-    "build"
-  )
+const shortResponse = await fetch(base + "/api/items/25?build=" + short)
+if (shortResponse.status === 200)
+  assert.deepEqual(await shortResponse.json(), current)
+else {
+  assert.equal(shortResponse.status, 400)
+  assert.equal((await shortResponse.json()).error.code, "INVALID_ARGUMENT")
 }
+for (const path of [
+  "/forever/" + build,
+  "/forever/" + build + "/items",
+  "/forever/" + build + "/items/25",
+  "/forever/71542/items/25",
+  "/forever/builds",
+  "/71542",
+  "/71542/items/25",
+  "/" + build + "/items/25",
+])
+  await page(path, 404)
+for (const path of [
+  home,
+  list,
+  detail,
+  "/forever",
+  "/forever/items",
+  "/forever/items/25",
+])
+  await invalid(path + "?build=" + build)
+const homeHtml = (await page(home)).html
+const listHtml = (await page(list + "?q=25")).html
+assert.ok(!homeHtml.includes("data-history-state="))
+assert.ok(!listHtml.includes("data-history-state="))
+assert.match(detailPage.html, /data-history-state="(?:idle|empty|unavailable)"/)
+assert.equal((detailPage.html.match(/data-icon-state=/g) ?? []).length, 1)
 
 const historyVersion = "1.60.1.71542"
 const historyPath = "/api/items/25?build=" + historyVersion
@@ -443,13 +430,11 @@ if (history.status === 200) {
   const data = await history.json()
   assert.equal(data.version, historyVersion)
   metadata(data)
-  const path = home + "/" + historyVersion
-  assertDetail(
-    await page(path + "/items/25?q=25&runId=" + data.runId),
-    data.item
-  )
-  await redirect(home + "/71542/items/25?q=25", path + "/items/25", "q=25", 307)
   if (data.runId !== current.runId) {
+    assert.ok(detailPage.html.includes('value="' + historyVersion + '"'))
+    assert.ok(detailPage.html.includes('data-history-state="idle"'))
+    assert.ok(!detailPage.html.includes("data-history-version="))
+    assert.deepEqual(await api(historyPath + "&runId=" + data.runId), data)
     await apiError(
       historyPath + "&runId=" + current.runId,
       409,
@@ -464,9 +449,12 @@ if (history.status === 200) {
     )
     assert.deepEqual(await api("/api/items/25"), current)
   }
-  console.log("PASS actual historical Forever Build 71542")
+  console.log(
+    "PASS actual historical Forever Build 71542 available in detail-only selector"
+  )
 } else {
   assert.equal(history.status, 404)
   assert.equal((await history.json()).error.code, "BUILD_NOT_PUBLISHED")
+  assert.ok(!detailPage.html.includes('value="' + historyVersion + '"'))
   console.log("PASS unavailable historical Build 71542 remains hidden")
 }

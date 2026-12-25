@@ -12,7 +12,6 @@ import {
 export function ItemSearch({
   query = "",
   product = DEFAULT_PRODUCT,
-  build,
   quality,
   classId,
   pageSize = 20,
@@ -20,18 +19,13 @@ export function ItemSearch({
 }: {
   query?: string
   product?: Product
-  build?: string
   quality?: number
   classId?: number
   pageSize?: number
   invalid?: boolean
 }) {
   return (
-    <form
-      action={productHref("/items", product, undefined, build)}
-      method="get"
-      role="search"
-    >
+    <form action={productHref("/items", product)} method="get" role="search">
       {quality !== undefined && (
         <input type="hidden" name="quality" value={quality} />
       )}

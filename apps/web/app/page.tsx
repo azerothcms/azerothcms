@@ -1,14 +1,18 @@
+import { CatalogHome } from "@/components/catalog-home"
 import { InvalidProductPage } from "@/components/invalid-product-page"
 import type { PageSearchParams } from "@/lib/product-query"
-import { redirectLegacyProduct } from "@/lib/product-route"
-
+import { resolvePageProduct } from "@/lib/product-route"
 export const dynamic = "force-dynamic"
-
-export default async function LegacyHome({
+export default async function Home({
   searchParams,
 }: {
   searchParams: Promise<PageSearchParams>
 }) {
-  redirectLegacyProduct("/", await searchParams)
-  return <InvalidProductPage />
+  const values = await searchParams
+  const product = resolvePageProduct("/", values)
+  return product ? (
+    <CatalogHome product={product} params={values} />
+  ) : (
+    <InvalidProductPage />
+  )
 }

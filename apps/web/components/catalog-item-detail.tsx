@@ -24,14 +24,14 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@workspace/ui/components/empty"
-import { BuildNavigation } from "@/components/build-navigation"
+import { ItemHistory } from "@/components/item-history"
 import { ItemIcon } from "@/components/item-icon"
 import {
   ItemExtendedDetails,
   ItemTradeDetails,
 } from "@/components/item-extended-details"
 import { VersionChangedAlert } from "@/components/item-list-navigation"
-import { getItem, getCatalog } from "@/lib/game-data"
+import { getItem, getCatalog, getBuilds } from "@/lib/game-data"
 import { itemListHref, parseItemId, parseItemList } from "@/lib/item-query"
 import {
   labelValue,
@@ -42,18 +42,16 @@ import type { PageSearchParams } from "@/lib/product-query"
 
 export async function CatalogItemDetail({
   product,
-  build,
   rawId,
   params,
 }: {
   product: Product
-  build?: string
   rawId: string
   params: PageSearchParams
 }) {
   const id = parseItemId(rawId)
-  const input = parseItemList({ ...params, product, build })
-  const catalog = await getCatalog(product, build)
+  const input = parseItemList({ ...params, product })
+  const catalog = await getCatalog(product)
   const release = catalog.release
   const stale =
     input.valid &&
@@ -65,12 +63,16 @@ export async function CatalogItemDetail({
       ? await getItem(id, release)
       : null
   const item = result?.status === "ready" ? result.item : undefined
+  const history =
+    result?.status === "ready" && id !== undefined
+      ? await getBuilds(product)
+      : undefined
   const backHref = input.valid
     ? itemListHref({
         ...input,
         runId: input.runId ?? (release ? String(release.runId) : undefined),
       })
-    : itemListHref({ product, build })
+    : itemListHref({ product })
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
@@ -84,12 +86,6 @@ export async function CatalogItemDetail({
           返回物品列表
         </Link>
       </div>
-      <BuildNavigation
-        product={product}
-        path="/items"
-        query={input.valid ? input.query : undefined}
-        build={build}
-      />
       {!input.valid || id === undefined ? (
         <Alert variant="destructive">
           <CircleAlert />
@@ -111,9 +107,7 @@ export async function CatalogItemDetail({
           <CircleAlert />
           <AlertTitle>
             {!release && catalog.status === "ready"
-              ? build
-                ? "该 Build 尚未正式发布"
-                : "暂无已发布的物品数据"
+              ? "暂无已发布的物品数据"
               : "数据暂时不可用"}
           </AlertTitle>
           <AlertDescription>
@@ -238,6 +232,17 @@ export async function CatalogItemDetail({
             <ItemTradeDetails details={item.details} />
           </aside>
         </div>
+      )}
+      {history && result?.status === "ready" && id !== undefined && (
+        <ItemHistory
+          key={id + ":" + result.release.runId}
+          id={id}
+          currentVersion={result.release.version}
+          directoryStatus={history.status}
+          builds={history.releases
+            .filter((row) => row.version !== result.release.version)
+            .map((row) => ({ version: row.version, runId: String(row.runId) }))}
+        />
       )}
     </div>
   )

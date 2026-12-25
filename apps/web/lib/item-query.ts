@@ -2,7 +2,6 @@ import { DEFAULT_LOCALE, type Product } from "@workspace/database/products"
 import {
   detailPath,
   parseProduct,
-  productPath,
   type ProductRoutePath,
 } from "./product-query.ts"
 import { parseBuild } from "./build-query.ts"
@@ -11,7 +10,6 @@ import { parseSearchQuery } from "./search-query.ts"
 type Params = Record<string, string | string[] | undefined>
 type ItemLink = {
   product: Product
-  build?: string
   query?: string
   page?: number
   pageSize?: number
@@ -90,7 +88,7 @@ function itemHref(path: ProductRoutePath, input: ItemLink) {
     params.set("pageSize", String(input.pageSize))
   if (input.runId !== undefined) params.set("runId", input.runId)
   const search = params.toString()
-  const target = productPath(path, input.product, input.build)
+  const target = path
   return search ? target + "?" + search : target
 }
 

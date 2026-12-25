@@ -1,12 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { parseBuild, resolveBuild, compareBuilds } from "./build-query.ts"
-import {
-  buildFromPath,
-  productHref,
-  canonicalProductHref,
-  buildDirectoryHref,
-} from "./product-query.ts"
+import { canonicalHref, productHref } from "./product-query.ts"
 import { parseItemList, itemDetailHref, itemListHref } from "./item-query.ts"
 
 test("Build parameters require single strict full or short value", () => {
@@ -54,20 +49,10 @@ test("Only exact or uniquely matched published build resolves", () => {
   assert.ok(compareBuilds("1.10.0.2", "1.9.0.99") > 0)
   assert.ok(compareBuilds("1.10.0.2", "1.10.0.11") < 0)
 })
-test("Fixed Build navigation pins path, while range changes discard stale parameters", () => {
-  const build = "1.60.1.71542",
-    product = "wowf"
-  assert.equal(buildFromPath("/forever/" + build + "/items/25"), build)
-  assert.equal(buildFromPath("/forever/71542/items"), undefined)
-  assert.equal(buildFromPath("/forever/builds"), undefined)
-  assert.equal(productHref("/", product, undefined, build), "/forever/" + build)
-  assert.equal(
-    productHref("/items", product, "25", build),
-    "/forever/" + build + "/items?q=25"
-  )
-  const pinned = {
-    product,
-    build,
+test("Build stays in API query, never page link", () => {
+  const input = {
+    product: "wowf",
+    build: "1.60.1.71542",
     query: "25",
     quality: 0,
     classId: 2,
@@ -75,30 +60,15 @@ test("Fixed Build navigation pins path, while range changes discard stale parame
     pageSize: 5,
     runId: "42",
   }
-  for (const link of [itemDetailHref(25, pinned), itemListHref(pinned)]) {
-    const target = new URL(link, "https://example.invalid")
-    assert.ok(target.pathname.startsWith("/forever/" + build + "/items"))
-    assert.deepEqual(Object.fromEntries(target.searchParams), {
-      q: "25",
-      quality: "0",
-      classId: "2",
-      page: "3",
-      pageSize: "5",
-      runId: "42",
-    })
-  }
+  const detail = new URL(itemDetailHref(25, input), "https://example.invalid")
+  const list = new URL(itemListHref(input), "https://example.invalid")
+  assert.equal(detail.pathname, "/items/25")
+  assert.equal(list.pathname, "/items")
+  assert.equal(detail.searchParams.has("build"), false)
+  assert.equal(list.searchParams.has("product"), false)
+  assert.equal(productHref("/items", "wowf", "25"), "/items?q=25")
   assert.equal(
-    canonicalProductHref(
-      "/items",
-      product,
-      { product, build, q: "25", runId: "42" },
-      build
-    ),
-    "/forever/" + build + "/items?q=25&runId=42"
+    canonicalHref("/items", { product: "wowf", q: "25", page: "3" }),
+    "/items?q=25&page=3"
   )
-  assert.equal(
-    buildDirectoryHref(product, "/items", "25", 2),
-    "/forever/builds?target=items&q=25&page=2"
-  )
-  assert.equal(productHref("/items", "wowf", "25"), "/forever/items?q=25")
 })

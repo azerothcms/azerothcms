@@ -24,7 +24,6 @@ import {
 } from "@workspace/ui/components/card"
 import { ItemSearch } from "@/components/item-search"
 import { getCatalog } from "@/lib/game-data"
-import { BuildNavigation } from "@/components/build-navigation"
 import { VersionChangedAlert } from "@/components/item-list-navigation"
 import { parseItemList } from "@/lib/item-query"
 import { parseSearchQuery } from "@/lib/search-query"
@@ -32,16 +31,14 @@ import { productHref, type PageSearchParams } from "@/lib/product-query"
 
 export async function CatalogHome({
   product,
-  build,
   params = {},
 }: {
   product: Product
-  build?: string
   params?: PageSearchParams
 }) {
-  const catalog = await getCatalog(product, build)
+  const catalog = await getCatalog(product)
   const release = catalog.release
-  const input = parseItemList({ ...params, product, build })
+  const input = parseItemList({ ...params, product })
   const search = parseSearchQuery(params.q)
   const query = search.valid ? search.query : ""
   const stale =
@@ -52,12 +49,6 @@ export async function CatalogHome({
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-12 px-4 py-12 sm:px-6 sm:py-20">
       <section className="mx-auto flex w-full max-w-2xl flex-col gap-6 text-center">
-        <BuildNavigation
-          product={product}
-          build={build}
-          path="/"
-          query={query}
-        />
         <div className="flex flex-col gap-3">
           <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
             探索魔兽世界无限服
@@ -71,13 +62,13 @@ export async function CatalogHome({
             <Badge variant="secondary">{PRODUCTS[product]}</Badge>
           </div>
         )}
-        <ItemSearch product={product} build={build} query={query} />
+        <ItemSearch product={product} query={query} />
         <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground">
           <span>快捷查询</span>
           {[25, 35, 36].map((id) => (
             <Link
               key={id}
-              href={productHref("/items", product, String(id), build)}
+              href={productHref("/items", product, String(id))}
               className={buttonVariants({ variant: "outline", size: "sm" })}
             >
               #{id}
@@ -120,12 +111,7 @@ export async function CatalogHome({
               </CardContent>
               <CardFooter>
                 <Link
-                  href={productHref(
-                    "/items",
-                    release.product,
-                    undefined,
-                    build
-                  )}
+                  href={productHref("/items", release.product)}
                   className={buttonVariants({ variant: "ghost" })}
                 >
                   浏览物品 <ArrowRight data-icon="inline-end" />
@@ -173,9 +159,7 @@ export async function CatalogHome({
           <CircleAlert />
           <AlertTitle>
             {catalog.status === "ready"
-              ? build
-                ? "该 Build 尚未正式发布"
-                : "暂无已发布的物品数据"
+              ? "暂无已发布的物品数据"
               : "暂时无法连接游戏数据库"}
           </AlertTitle>
           <AlertDescription>

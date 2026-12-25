@@ -76,7 +76,7 @@ GET /api/items?q=25&page=1&pageSize=20
 
 ## 固定 Build 与兼容
 
-- /forever、/forever/items、/forever/items/25 是默认当前版路径；固定 /forever/1.60.1.71619/items/25 查询该 Build。短编号只有已发布目录唯一匹配时307到完整路径；旧通用路径合法参数308，其他产品路径404，产品参数冲突拒绝。
+- 网站仅使用稳定主页 /、列表 /items 与详情 /items/25；默认当前最新发布。历史版本只在详情内选择，不写入浏览器地址。旧无限服非 Build 页面 308 到对应稳定路径，其他旧产品、数字 Build 页面404。API 的 build/runId 查询保持不变。
 - API /api/items?product=wowf&build=1.60.1.71619 与 /api/items/25?build=1.60.1.71619 返回精确完整 version、runId；无 build 请求保持默认当前发布。重复/非法/空 build 或歧义短号400 INVALID_ARGUMENT，合法但未发布404 BUILD_NOT_PUBLISHED，错批次409 VERSION_CHANGED，数据库故障503。旧来源 product 参数均400，不回退。
 - 列表附带 className、subclassName、qualityName（真实同批次字典，缺失NULL）；详情还包含 inventoryTypeName 及 details 对象或 null。
 - details 保留 requiredLevel、stackable、maxCount、buyPrice、sellPrice、vendorStackCount、maxDurability、itemDelay、description、bonding、bindingName、damageType、damageRanges。后者为五对 min/max 可空值或整体 null。数值来源缺失为 NULL，0 保留；缺直接伤害的 Build 不猜伤害。价格原始铜币、延迟原始毫秒。

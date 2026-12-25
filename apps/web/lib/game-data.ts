@@ -149,20 +149,10 @@ export async function getBuild(product: Product, build: string) {
   }
 }
 
-export async function getCatalog(product: Product, build?: string) {
-  if (!build) {
-    const catalog = await getReleases()
-    return {
-      ...catalog,
-      release: catalog.releases.find((row) => row.product === product),
-    }
-  }
-  const selected = await getBuild(product, build)
+export async function getCatalog(product: Product) {
+  const catalog = await getReleases()
   return {
-    status:
-      selected.status === "unavailable"
-        ? ("unavailable" as const)
-        : ("ready" as const),
-    release: selected.status === "ready" ? selected.release : undefined,
+    ...catalog,
+    release: catalog.releases.find((row) => row.product === product),
   }
 }

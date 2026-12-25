@@ -2,23 +2,13 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { PRODUCTS } from "@workspace/database/products"
 import { parseSearchQuery } from "./search-query.ts"
-import {
-  canonicalProductHref,
-  parseCanonicalProductQuery,
-  productFromPath,
-  productFromSlug,
-  productHref,
-  productPath,
-  productSlug,
-} from "./product-query.ts"
+import { canonicalHref, parsePageScope, productHref } from "./product-query.ts"
 import {
   itemDetailHref,
   itemListHref,
   parseItemId,
   parseItemList,
 } from "./item-query.ts"
-
-const slugs = { wowf: "forever" }
 
 test("trims text and rejects malformed or out-of-range searches", () => {
   assert.deepEqual(parseSearchQuery(" 25 "), { valid: true, query: "25" })
@@ -152,11 +142,11 @@ test("detail IDs accept only positive decimal uint32 strings", () => {
 test("canonical hrefs preserve effective filters and batch without redundant defaults", () => {
   assert.equal(
     itemListHref({ product: "wowf", query: "", page: 1, pageSize: 20 }),
-    "/forever/items"
+    "/items"
   )
   assert.equal(
     itemDetailHref(25, { product: "wowf", page: 1, pageSize: 20 }),
-    "/forever/items/25"
+    "/items/25"
   )
   const input = {
     product: "wowf",
@@ -169,15 +159,15 @@ test("canonical hrefs preserve effective filters and batch without redundant def
   }
   const list = new URL(itemListHref(input), "https://example.invalid")
   const detail = new URL(itemDetailHref(25, input), "https://example.invalid")
-  assert.equal(list.pathname, "/forever/items")
-  assert.equal(detail.pathname, "/forever/items/25")
+  assert.equal(list.pathname, "/items")
+  assert.equal(detail.pathname, "/items/25")
   assert.equal(list.searchParams.has("product"), false)
   assert.equal(detail.searchParams.has("product"), false)
   assert.equal(detail.search, list.search)
   assert.deepEqual(
     parseItemList({
       ...Object.fromEntries(list.searchParams),
-      product: productFromPath(list.pathname),
+      product: "wowf",
     }),
     {
       valid: true,
@@ -187,7 +177,7 @@ test("canonical hrefs preserve effective filters and batch without redundant def
   assert.deepEqual(
     parseItemList({
       ...Object.fromEntries(detail.searchParams),
-      product: productFromPath(detail.pathname),
+      product: "wowf",
     }),
     {
       valid: true,
@@ -196,108 +186,32 @@ test("canonical hrefs preserve effective filters and batch without redundant def
   )
 })
 
-test("only Forever retains its canonical identity and label", () => {
+test("only Forever accepted by API and stable page paths", () => {
   assert.deepEqual(PRODUCTS, { wowf: "无限服" })
-  for (const product of Object.keys(PRODUCTS)) {
-    const params = { product, query: "35", page: 2, runId: "42" }
-    const href = new URL(itemDetailHref(35, params), "https://example.invalid")
-    assert.equal(href.pathname, "/" + slugs[product] + "/items/35")
-    assert.equal(href.searchParams.has("product"), false)
-    assert.equal(href.searchParams.get("runId"), "42")
-    assert.equal(productFromPath(href.pathname), product)
-    assert.equal(
-      parseItemList({
-        ...Object.fromEntries(href.searchParams),
-        product: productFromPath(href.pathname),
-      }).product,
-      product
-    )
-    // The JSON API still accepts the original product ID via a query parameter.
-    assert.equal(parseItemList({ product }).product, product)
-  }
-  assert.equal(parseItemList({ product: "wow_classic_era_ptr" }).valid, false)
-})
-
-test("one supported slug; removed product paths are not mapped", () => {
-  assert.deepEqual(Object.keys(slugs), Object.keys(PRODUCTS))
-  assert.equal(new Set(Object.values(slugs)).size, 1)
-  for (const [product, slug] of Object.entries(slugs)) {
-    assert.equal(productSlug(product), slug)
-    assert.equal(productFromSlug(slug), product)
-    assert.equal(productFromPath("/" + slug), product)
-    assert.equal(productFromPath("/" + slug + "/items"), product)
-    assert.equal(productFromPath("/" + slug + "/items/25"), product)
-    assert.equal(productPath("/", product), "/" + slug)
-    assert.equal(productPath("/items", product), "/" + slug + "/items")
-    assert.equal(productPath("/items/25", product), "/" + slug + "/items/25")
-    assert.equal(productHref("/", product), "/" + slug)
-    const switched = new URL(
-      productHref("/items", product, "literal%_! & +"),
-      "https://example.invalid"
-    )
-    assert.equal(switched.pathname, "/" + slug + "/items")
-    assert.deepEqual([...switched.searchParams], [["q", "literal%_! & +"]])
-    assert.equal(switched.searchParams.has("product"), false)
-  }
-  for (const invalid of [
-    undefined,
-    null,
-    0,
-    ["classic"],
-    "",
+  for (const value of [
     "wow",
-    "CLASSIC",
-    "retail",
-    "classic",
-    "era",
-    "titan",
-    "anniversary",
-    "classic/",
-    "__proto__",
-    "constructor",
-    "../classic",
-  ]) {
-    assert.equal(productFromSlug(invalid), undefined, String(invalid))
-  }
-  for (const path of [
-    "/",
-    "/items",
-    "/unknown",
-    "/unknown/items",
-    "/CLASSIC/items",
-    "/retail",
-    "/classic/items",
-    "/era/items/25",
-    "/titan",
-    "/anniversary",
-  ]) {
-    assert.equal(productFromPath(path), undefined, path)
-  }
-})
-
-test("canonical query scope rejects conflict and duplicate values; redirects preserve effective query", () => {
-  assert.deepEqual(parseCanonicalProductQuery("wowf", undefined), {
-    valid: true,
-    redirect: false,
-  })
-  assert.deepEqual(parseCanonicalProductQuery("wowf", "wowf"), {
-    valid: true,
-    redirect: true,
-  })
-  for (const invalid of [
-    "wow",
-    "",
-    "__proto__",
+    "wow_classic",
+    "wow_classic_era",
+    "wow_classic_titan",
+    "wow_anniversary",
+    "invalid",
     ["wowf", "wowf"],
-    ["wowf", "wow"],
   ]) {
-    assert.deepEqual(
-      parseCanonicalProductQuery("wowf", invalid),
-      { valid: false },
-      JSON.stringify(invalid)
-    )
+    assert.equal(parseItemList({ product: value }).valid, false)
+    assert.equal(parsePageScope({ product: value }).valid, false)
   }
-  const params = {
+  assert.deepEqual(parsePageScope({}), { valid: true, product: "wowf" })
+  assert.deepEqual(parsePageScope({ product: "wowf" }), {
+    valid: true,
+    product: "wowf",
+  })
+  assert.equal(parsePageScope({ build: "1.60.1.71542" }).valid, false)
+  assert.equal(parseItemList({ build: "1.60.1.71542" }).valid, true)
+  assert.equal(productHref("/", "wowf"), "/")
+  assert.equal(productHref("/items", "wowf", "25"), "/items?q=25")
+})
+test("legacy redirect preserves filters and drops only validated scope", () => {
+  const values = {
     product: "wowf",
     q: "literal%_! & +",
     quality: "0",
@@ -307,30 +221,19 @@ test("canonical query scope rejects conflict and duplicate values; redirects pre
     runId: "42",
   }
   for (const path of ["/", "/items", "/items/25"]) {
-    const href = new URL(
-      canonicalProductHref(path, "wowf", params),
-      "https://example.invalid"
-    )
-    assert.equal(href.pathname, path === "/" ? "/forever" : "/forever" + path)
+    const href = new URL(canonicalHref(path, values), "https://example.invalid")
+    assert.equal(href.pathname, path)
     assert.deepEqual(
       Object.fromEntries(href.searchParams),
       Object.fromEntries(
-        Object.entries(params).filter(([key]) => key !== "product")
+        Object.entries(values).filter(([k]) => k !== "product")
       )
     )
-    assert.equal(href.searchParams.has("product"), false)
   }
-  // Redirects must not erase malformed non-product values, which the existing
-  // canonical validation should reject instead of silently changing the query.
   const repeated = new URL(
-    canonicalProductHref("/items", "wowf", {
-      product: "wowf",
-      q: ["25", "26"],
-      page: "0",
-    }),
+    canonicalHref("/items", { product: "wowf", q: ["25", "26"], page: "0" }),
     "https://example.invalid"
   )
   assert.deepEqual(repeated.searchParams.getAll("q"), ["25", "26"])
   assert.equal(repeated.searchParams.get("page"), "0")
-  assert.equal(repeated.searchParams.has("product"), false)
 })

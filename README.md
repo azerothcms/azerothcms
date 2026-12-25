@@ -19,10 +19,9 @@ AzerothCMS 是面向魔兽世界**无限服（wowf）**的简体中文游戏数�
 
 ## 无限服当前与历史版本
 
-- 网站根路径 `/` 跳转 `/forever`；当前物品目录 `/forever/items`，物品详情示例 `/forever/items/25`。
-- 已正式发布的 Build 目录为 `/forever/builds`。
-- 固定 Build 的规范路径使用完整四段版本，如 `/forever/1.60.1.71619/items/25`。短版本路径（如 `/forever/71542/items/25`）只有该短号唯一对应一个已发布 Build 时才临时跳转至规范路径，否则明确拒绝或提示未发布。
-- API 示例：`/api/items?q=25`、`/api/items/25?build=1.60.1.71619`。缺省 product 为 wowf，可显式指定 wowf；其他产品参数不再支持。固定 Build 不存在或尚未发布时，不回退至当前版本，也不能通过猜测 runId 读取暂存数据。
+- 网站主页 `/`、当前物品目录 `/items`、物品详情 `/items/25` 使用稳定 URL，默认显示最新正式发布的无限服数据。
+- 历史 Build 只在物品详情中选择和查看，不写入浏览器 URL。详情页保持最新主数据，同时独立显示选中的历史版本、图标与真实字段；若缺少该物品、加载失败或版本变更，明确提示而不回退。
+- API 示例：`/api/items?q=25`、`/api/items/25?build=1.60.1.71619`。缺省 product 为 wowf，可显式指定 wowf；其他产品参数不支持。机器接口仍允许精确 Build 和 runId，不允许读取暂存批次。
 - 详细属性与标签按真实 Build 保存；区分缺失、零值和异常值，未验证的伤害、DPS 与物品获取方式不做猜测。图标按当前详情的真实精确 Build 和 FileDataID 请求。
 
 历史 Build 采用完整快照、分批导入。来源元数据候选数量不等于已验证或已发布的数量。详见[历史 Build 数据目录](apps/docs/app/builds/page.mdx)。
