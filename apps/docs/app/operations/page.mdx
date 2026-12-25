@@ -273,3 +273,6 @@ done
 ### v0.13 以后的演进方案（尚未实施）
 
 本阶段固定 0004 树。等真实 0005 需求出现后再引入追加式校验，历史摘要必须精确匹配，提交新增结构及授权差异供独立环境审批，拒绝破坏性变更。候选同步依赖按审核 SHA 由非特权账户构建，校验后封存为只读版本，批准成功后切换工作目录，保留上版以供回退。普通代码和数据更新沿用 GitHub 审批，不需 SCP 或逐版 root 命令。新增特权、控制器协议或受信运行环境变更仍须管理员一次审核安装。已安装旧封存工具的主机需先审核升级，不会因仓库推送自动换用新工具。
+
+
+服务器地址、SSH 端口与已核验 host key 默认复用现有 Organization Secrets/Variables (`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_KNOWN_HOSTS`)，维护环境仅需设置各自的独立私钥 `PUBLISH_KEY` 或 `OPS_KEY`。若服务器地址另有变化才覆盖 `PUBLISH_HOST/PUBLISH_PORT/PUBLISH_KNOWN_HOSTS` 或 `OPS_HOST/OPS_PORT/OPS_KNOWN_HOSTS`。保留各环境审批与不同私钥。

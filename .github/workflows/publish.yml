@@ -27,10 +27,10 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$runs/jobs" --jq '.jobs[]|select(.name=="deploy_cnb")|.conclusion')" = success
       - name: Request fixed systemd promotion
         env:
-          HOST: ${{ secrets.PUBLISH_HOST }}
-          PORT: ${{ secrets.PUBLISH_PORT || '22' }}
+          HOST: ${{ secrets.PUBLISH_HOST || secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+          PORT: ${{ secrets.PUBLISH_PORT || secrets.DEPLOY_PORT || vars.DEPLOY_PORT || '22' }}
           KEY: ${{ secrets.PUBLISH_KEY }}
-          KNOWN: ${{ secrets.PUBLISH_KNOWN_HOSTS }}
+          KNOWN: ${{ secrets.PUBLISH_KNOWN_HOSTS || secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $PORT =~ ^[0-9]{1,5}$ && $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
