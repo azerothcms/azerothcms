@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "mysql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 1798181831105,
+      "tag": "0000_game_data",
+      "breakpoints": true
+    }
+  ]
+}

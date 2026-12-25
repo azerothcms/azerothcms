@@ -1,0 +1,31 @@
+{
+  "name": "@workspace/database",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./src/schema.ts"
+  },
+  "scripts": {
+    "generate": "drizzle-kit generate",
+    "migrate": "node scripts/cli.ts migrate",
+    "check": "node scripts/cli.ts check",
+    "test": "node --test scripts/database.test.ts",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write \"{src,scripts}/**/*.ts\" drizzle.config.ts"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "mysql2": "3.27.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@workspace/typescript-config": "workspace:*",
+    "drizzle-kit": "0.31.11",
+    "typescript": "^5"
+  }
+}

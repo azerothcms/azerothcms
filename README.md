@@ -32,7 +32,7 @@ Clarify emoji placement and show a bilingual body so contributors can follow the
 - [页面与组件](apps/docs/app/frontend/page.mdx) · [协作与提交](apps/docs/app/contributing/page.mdx)
 - [测试与验收](apps/docs/app/testing/page.mdx) · [发布与恢复](apps/docs/app/operations/page.mdx)
 
-主站当前为示例页面，数据层与业务接口处于设计阶段。开发文档站可独立运行，无需数据库。
+主站当前为示例页面。`@workspace/database` 已提供 MySQL 迁移、连接检查和查询测试，参阅[初始化说明](apps/docs/app/database/page.mdx)。Wago 同步和主站物品接口待开发。开发文档站可独立运行，无需数据库。
 
 ## 共享 UI
 

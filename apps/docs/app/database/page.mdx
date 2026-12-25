@@ -2,7 +2,28 @@ export const metadata = { title: "MySQL 数据模型" }
 
 # MySQL 数据模型
 
-> **选型已确认，表结构为设计。** 本机已验证的服务版本为 MySQL 8.4.13。旧的 `azerothcms` 库已手动删除。当前仓库没有迁移文件，下面的表名用于约定开发目标。
+> **v0.1.0**　共享包 `@workspace/database` 已在 MySQL 8.4.13 上验证。首个迁移创建五张业务表，Drizzle 另建迁移历史表。迁移不会导入物品或发布数据。
+
+## 本地初始化
+
+数据库脚本使用 Node.js 原生 TypeScript，建议 Node.js 24。先在仓库根目录运行 `pnpm install --frozen-lockfile`。在新环境中按 `apps/web/.env.example` 创建被 Git 忽略的 `apps/web/.env.local`。已有本地配置时保留原文件。进程的 `DATABASE_URL` 优先于本地配置。
+
+先用下方只读查询确认目标。仅在新环境缺少数据库时，由有权限的账号执行一次建库语句。本机开发库已完成此步骤。
+
+```sql
+CREATE DATABASE azerothcms CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+```
+
+确认目标是开发库后，从仓库根目录依次执行。迁移脚本通过 Drizzle 迁移记录跳过已执行的版本。检查命令只读，核对表名、存储引擎及字符集。
+
+```bash
+pnpm --filter @workspace/database run migrate
+pnpm --filter @workspace/database run check
+pnpm --filter @workspace/database run typecheck
+pnpm --filter @workspace/database run test
+```
+
+修改 `packages/database/src/schema.ts` 后运行 `pnpm --filter @workspace/database run generate`，审查 `migrations` 下的 SQL 和元数据再应用。若执行中断，先核实已创建的对象和历史记录，避免直接重跑部分执行的 DDL。
 
 ## 只读检查
 
@@ -23,7 +44,7 @@ WHERE SCHEMA_NAME = 'azerothcms';
 
 连接被拒绝时先核对服务与端口。登录失败时检查账号、主机和凭据。应用报未知数据库时检查库名及初始化状态。不要用重建数据库处理连接错误。
 
-## 首版结构建议
+## 当前表结构
 
 使用 InnoDB、`utf8mb4` 与 UTC 时间。保留原始游戏 ID，版本字符串按原样保存。将一次导入分配给独立批次，同版本重新导入时也能验证新结果后再切换。
 
@@ -35,7 +56,7 @@ WHERE SCHEMA_NAME = 'azerothcms';
 
 ## 查询示例
 
-以下 SQL 仅供迁移完成后核对。用同一条查询确定发布批次和详情，避免切换版本时跨批次拼接。应用接入时将条件值参数化。
+服务端可从 `@workspace/database` 导入 `openDatabase` 与 `findPublishedItem`。进程复用连接池，脚本结束时调用 `pool.end()`。查询函数只返回已发布且状态为 `ready` 的批次数据。以下 SQL 用于核对同一结果。用同一条查询确定发布批次和详情，避免切换版本时跨批次拼接。应用接入时将条件值参数化。
 
 ```sql
 SELECT b.version, i.item_id, t.name, i.icon_file_data_id
@@ -45,13 +66,13 @@ JOIN game_builds b ON b.id = s.build_id AND b.product = r.product
 JOIN game_items i ON i.run_id = s.id
 JOIN game_item_locales t ON t.run_id = i.run_id
   AND t.item_id = i.item_id AND t.locale = r.locale
-WHERE r.product = 'wow' AND r.locale = 'zhCN' AND i.item_id = 25;
+WHERE s.status = 'ready' AND r.product = 'wow' AND r.locale = 'zhCN' AND i.item_id = 25;
 ```
 
 当已发布的批次对应 `12.1.7.71586` 时，样本预期为 `25`、破损的短剑、`135274`。没有发布记录时应报告数据尚未就绪，不能直接取最后写入的批次。
 
 ## 迁移约定
 
-首个迁移需包含主外键、唯一约束和必要索引。先在隔离空库应用，再用已有样本验证升级。生成的 SQL 与模型修改一起评审。新增字段优先允许旧代码读取，完成回填和验证后再收紧约束。
+首个迁移已包含主外键、唯一约束和必要索引。先在隔离空库应用，再用已有样本验证升级。生成的 SQL 与模型修改一起评审。新增字段优先允许旧代码读取，完成回填和验证后再收紧约束。
 
 主站账号只授予所需查询权限，同步账号写入批次与发布记录，结构迁移独立授权。日常运行环境不依赖管理员账号。详细导入规则见 [Wago 数据同步](/sync)。

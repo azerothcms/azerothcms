@@ -1,0 +1,114 @@
+import {
+  foreignKey,
+  index,
+  int,
+  mysqlEnum,
+  mysqlTable,
+  primaryKey,
+  timestamp,
+  unique,
+  varchar,
+} from "drizzle-orm/mysql-core"
+
+const uint = (name: string) => int(name, { unsigned: true })
+const product = () => varchar("product", { length: 32 }).notNull()
+const locale = () => varchar("locale", { length: 8 }).notNull()
+
+export const builds = mysqlTable(
+  "game_builds",
+  {
+    id: uint("id").autoincrement().primaryKey(),
+    product: product(),
+    version: varchar("version", { length: 64 }).notNull(),
+  },
+  (t) => [
+    unique("build_version").on(t.product, t.version),
+    unique("build_product").on(t.id, t.product),
+  ]
+)
+
+export const runs = mysqlTable(
+  "sync_runs",
+  {
+    id: uint("id").autoincrement().primaryKey(),
+    buildId: uint("build_id").notNull(),
+    product: product(),
+    locale: locale(),
+    status: mysqlEnum("status", ["loading", "validating", "ready", "failed"])
+      .notNull()
+      .default("loading"),
+    startedAt: timestamp("started_at").defaultNow().notNull(),
+    finishedAt: timestamp("finished_at"),
+    itemRows: uint("item_rows").notNull().default(0),
+    sparseRows: uint("sparse_rows").notNull().default(0),
+    matchedRows: uint("matched_rows").notNull().default(0),
+    error: varchar("error", { length: 512 }),
+  },
+  (t) => [
+    foreignKey({
+      name: "run_build",
+      columns: [t.buildId, t.product],
+      foreignColumns: [builds.id, builds.product],
+    }),
+    unique("run_identity").on(t.id, t.locale, t.product),
+    unique("run_locale").on(t.id, t.locale),
+  ]
+)
+
+export const items = mysqlTable(
+  "game_items",
+  {
+    runId: uint("run_id")
+      .notNull()
+      .references(() => runs.id),
+    itemId: uint("item_id").notNull(),
+    classId: uint("class_id"),
+    subclassId: uint("subclass_id"),
+    iconFileDataId: uint("icon_file_data_id"),
+    qualityId: uint("quality_id"),
+    baseItemLevel: uint("base_item_level"),
+    inventoryType: uint("inventory_type"),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.itemId] })]
+)
+
+export const itemLocales = mysqlTable(
+  "game_item_locales",
+  {
+    runId: uint("run_id").notNull(),
+    locale: locale(),
+    itemId: uint("item_id").notNull(),
+    name: varchar("name", { length: 255 }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.locale, t.itemId] }),
+    foreignKey({
+      name: "text_item",
+      columns: [t.runId, t.itemId],
+      foreignColumns: [items.runId, items.itemId],
+    }),
+    foreignKey({
+      name: "text_locale",
+      columns: [t.runId, t.locale],
+      foreignColumns: [runs.id, runs.locale],
+    }),
+    index("item_name").on(t.runId, t.locale, t.name, t.itemId),
+  ]
+)
+
+export const releases = mysqlTable(
+  "game_releases",
+  {
+    product: product(),
+    locale: locale(),
+    runId: uint("run_id").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.product, t.locale] }),
+    foreignKey({
+      name: "release_run",
+      columns: [t.runId, t.locale, t.product],
+      foreignColumns: [runs.id, runs.locale, runs.product],
+    }),
+  ]
+)

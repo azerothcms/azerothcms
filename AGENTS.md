@@ -21,6 +21,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 在 `apps/docs` 中使用 `.mdx` 编写开发文档正文。首页为 `apps/docs/app/page.mdx`，布局和共享组件使用 TSX。
 
+## 阶段交付
+
+每完成一个开发阶段，更新对应 MDX 文档并运行相关检查。按下方规范单独提交该阶段，推送至 `origin/main`，核对远程提交和文件内容后再报告完成。只包含该阶段相关文件，排除本地凭据和生成物。若远程有新提交，先核对差异，不强制推送。若推送失败，明确说明原因和未同步的内容。
+
 ## 提交规范
 
 使用 Angular 风格的英文标题，格式为 `type(scope): emoji description`。范围可省略。

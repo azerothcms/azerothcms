@@ -6,7 +6,7 @@ export const metadata = { title: "本地开发" }
 
 ## 准备环境
 
-根配置声明 Node.js `>=20.9.0`，开发环境建议使用 Node.js 24。包管理器按根 `package.json` 固定为 `pnpm@11.25.0`。先检查实际执行路径，尤其是安装了多个 Node 版本时。
+数据库脚本要求 Node.js 22.18.0 及以上，开发环境建议使用 Node.js 24。包管理器按根 `package.json` 固定为 `pnpm@11.25.0`。先检查实际执行路径，尤其是安装了多个 Node 版本时。
 
 ```powershell
 Get-Command node,pnpm -All
@@ -45,7 +45,7 @@ git check-ignore -v apps/web/.env.local
 
 ## 本地连接配置
 
-本机主站已预留 `apps/web/.env.local`。新环境可按以下占位示例配置，替换用户名和密码，并对连接串中的特殊字符做 URL 编码。文档站无需该变量。当前示例主站还没有读取数据库的代码。
+数据库命令可读取本机的 `apps/web/.env.local`。新环境可按以下占位示例配置，替换用户名和密码，并对连接串中的特殊字符做 URL 编码。文档站无需该变量。当前示例主站还没有读取数据库的代码。
 
 ```dotenv
 DATABASE_URL=mysql://APP_USER:APP_PASSWORD@127.0.0.1:3306/azerothcms
